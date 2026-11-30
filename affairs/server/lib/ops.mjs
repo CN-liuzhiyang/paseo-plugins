@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { askFields, buildFacts, checkReport, earliestOf, mentionsDay, plainText, secretIn, skeletonOf, textProblem, verifyEvidence } from "./check.mjs";
 import { dayStart, flowLook, mayLook, tripped } from "./limits.mjs";
 import { canResume, resumeRefusal, eventsFile, flowsOf, labelOf, endedAfterNow, liveOf, logDirOf, lostLike, marksOf, readGateCarrier, sentenceOf, orchCommand, orchLogDir, outcomeText, parseDuration, perDayOf, prepareInput, readStatus, runEnv, startRun } from "./flows.mjs";
+import { chainAuthorization, chainCancellation, chainRoot, chainStop, checkChain, inputPrint, withoutRuntimeSteward } from "./flow-chain.mjs";
 import { append, fold, ID, isOpen, listIds, load as loadState, read } from "./log.mjs";
 import { policyProblems } from "./policy.mjs";
 import { json, makeRun, whyOf } from "./paseo.mjs";
@@ -815,7 +816,7 @@ export async function pause(ctx, ref, until, said = "", { saidSeq = /** @type {s
   if (result.verdict === "rejected" || ((result.verdict === "ask" || result.verdict === "appeal") && !backed)) {
     return fail(`这个时间没放进去：${result.problems.map((p) => p.text).join("；") || result.detail}。要放得更远，带上他的原话（--said）。`);
   }
-  write(ctx, s.id, [{ kind: "next", next: isoLocal(at, policy.tz), waitingFor, why: "你说先放一放", earlyIf: [], verdict: backed ? "recorded" : result.verdict, source: byChat(ctx) && evidence.length === 0 ? "chat" : "user", detail: evidence.length ? "他说的，原话在记录里" : "" }]);
+  write(ctx, s.id, [{ kind: "next", next: isoLocal(at, policy.tz), waitingFor, why: "你说先放一放", earlyIf: [], verdict: backed ? "recorded" : result.verdict, source: byChat(ctx) && evidence.length === 0 ? "chat" : "user", detail: evidence.length ? "他说的，原话在记录里" : "", pauseFlow: true }]);
   await syncPlan(ctx, s.id);
   return { ok: true, text: say.paused(s.title, speak(at, ctx.now(), ctx.policy.tz)) };
 }
@@ -831,6 +832,7 @@ export async function flowStateOf(ctx, x, orch, logDir) {
   const dir = logDirOf(x, logDir);
   const read = async () => {
     const st = await readStatus({ orch, logDir: dir, runId: x.runId, spawnedAt: Date.parse(x.at) });
+    if (st?.state === "ended") ctx.flowNow.set(x.runId, { st });
     return st ? liveOf(st) : { state: "going", outcome: "" };
   };
   const first = await read();
@@ -873,7 +875,7 @@ async function gateNotReady(ctx) {
  * written by someone who read the result. A run the runtime turned away after the start is taken back (`flow.fail`).
  * What it saw of each run stays in `ctx.flowNow` for the chat and the panel to draw. Returns whether the log changed.
  */
-export async function flowSync(ctx, id) {
+export async function flowSync(ctx, id, beforeAuto = async (_since) => true) {
   const first = state(ctx, id);
   if (!first.id) return false;
   const logDir = orchLogDir(ctx.policy);
@@ -887,7 +889,7 @@ export async function flowSync(ctx, id) {
         const st = await readStatus({ orch, logDir: logDirOf(f, logDir), runId: f.runId, spawnedAt: Date.parse(f.at) });
         if (st) ctx.flowNow.set(f.runId, { st });
       }
-      await lookAfterFlow(ctx, id, f);
+      changed = (await finishFlow(ctx, id, f.runId, beforeAuto)) || changed;
       continue;
     }
     // Where the run's files are is what its entry says, not what this process works out for itself (the command line and the daemon may differ).
@@ -908,13 +910,36 @@ export async function flowSync(ctx, id) {
     const have = new Set(f.marks.map((m) => m.key));
     const news = marksOf(entry.st).filter((m) => !have.has(m.key));
     if (news.length === 0) continue;
-    write(ctx, id, news.map((m) => ({ kind: "flow.mark", runId: f.runId, ...m })));
+    const stopPrint = (f.chainAuth || f.authorizedByRoot) && chainStop(entry.st).fingerprint;
+    write(ctx, id, news.map((m) => ({ kind: "flow.mark", runId: f.runId, ...m, ...(m.key === "end" && stopPrint ? { chainStopPrint: stopPrint } : {}) })));
     changed = true;
     if (news.some((m) => m.key === "end")) {
-      await lookAfterFlow(ctx, id, f);
+      await finishFlow(ctx, id, f.runId, beforeAuto);
     }
   }
   return changed;
+}
+
+async function finishFlow(ctx, id, runId, beforeAuto) {
+  const s = state(ctx, id);
+  const f = s.flows.find((x) => x.runId === runId);
+  if (!f?.outcome) return false;
+  const root = chainRoot(s, f);
+  if (!root || f.outcome === "done") {
+    await lookAfterFlow(ctx, id, f);
+    return false;
+  }
+  if (s.flows.findLast((x) => !x.failed)?.runId !== runId || f.marks.some((m) => m.key === "chain-stop")) return false;
+  const refused = s.flows.findLast((x) => x.resumeOf === runId && x.autoResume && x.failed);
+  const asked = s.lines.find((l) => l.seq === root.chainAuth.said);
+  let result;
+  if (refused) result = fail(`自动续跑没起成：${refused.failed}。请主对话核对后用 --resume --chain 再试。`);
+  else if (!await beforeAuto(asked?.ts || asked?.at || root.at)) result = fail("没能核对主对话里是否有新的暂停或停止指令，请由主对话先核实。");
+  else result = await continueFlow(ctx, id, { runId, automatic: true });
+  if (result.ok) return true;
+  if (result.superseded || state(ctx, id).flows.findLast((x) => !x.failed)?.runId !== runId) return false;
+  write(ctx, id, [{ kind: "flow.mark", runId, key: "chain-stop", text: `自动续跑已停。${result.text}`, tone: "red" }]);
+  return true;
 }
 
 async function lookAfterFlow(ctx, id, f) {
@@ -958,19 +983,28 @@ async function withFlowLock(root, fn) {
   }
 }
 
+function reserveChain(ctx, id, decide) {
+  let decision;
+  write(ctx, id, (lines) => {
+    decision = decide({ ...fold(lines, ctx.policy), lines });
+    return "fail" in decision ? [] : [decision.entry];
+  });
+  return decision;
+}
+
 /**
  * Everything that stands between a request and a run, read from the affair as it is now: it is still on, the request is his
  * (a chat needs the latest thing he said, and one thing he said starts one run), nothing of this affair is going, a run of the
  * same flow needs --again, and the day's count is not used up. Asked before the input is made, and again under the lock after.
  * @returns {Promise<{ fail: string } | { said: number | null, same: any[], lastSame: any, lastOutcome: string }>}
  */
-async function flowAllowed(ctx, s, name, { saidSeq, again, orch, logDir }) {
+async function flowAllowed(ctx, s, name, { saidSeq, again, orch, logDir }, authorizedByChain = false) {
   const blocked = budgetGate(ctx, s);
   if (blocked) return { fail: blocked };
   if (!isOpen(s) || s.system) return { fail: `「${s.title}」已经${s.status === "done" ? "办完" : "不盯"}了，不起流程。` };
   if (!s.workspaceId || !s.workdir) return { fail: `「${s.title}」的工作区或工作目录不在了，先找回来再起。` };
   let said = null;
-  if (byChat(ctx)) {
+  if (byChat(ctx) && !authorizedByChain) {
     if (saidSeq === "") saidSeq = currentSaid(s)?.seq ?? "";
     if (saidSeq === "") return { fail: "要指给他说的那一行：--said-seq <编号>（brief 的经过里有）。他没点名要跑就别起，直接问他。" };
     said = Number(saidSeq);
@@ -1012,14 +1046,17 @@ async function flowAllowed(ctx, s, name, { saidSeq, again, orch, logDir }) {
  * and only then is the run written down and started; one that could not be started is taken back (`flow.fail`).
  * @returns {Promise<Result>}
  */
-export async function flow(ctx, ref, name = "", { saidSeq = /** @type {string | number} */ (""), again = false, resume = false, trial = false } = {}) {
+export async function flow(ctx, ref, name = "", { saidSeq = /** @type {string | number} */ (""), again = false, resume = false, trial = false, chain = false } = {}) {
   if (byLook(ctx)) return lookRefused("起流程");
   if (trial && resume) return fail("试跑只在新起流程时选；接着跑会沿用原来的模式，别同时加 --trial 和 --resume。");
   if (trial && !name) return fail("试跑要写流程名；先不加 --trial 查看能起哪些流程。");
-  if (resume) return resumeFlow(ctx, ref, { saidSeq });
+  if (trial && chain) return fail("试跑不能带续跑授权，请去掉 --chain。");
+  if (chain && !name && !resume) return fail("要授权一路续跑，请写流程名。");
+  if (resume) return continueFlow(ctx, ref, { saidSeq, chain, name: chain ? name : "" });
   const r = resolve(ctx, ref);
   if (!r.s) return fail(r.text);
   const { s } = r;
+  if (chain && !chainMain(ctx, s)) return fail("只有这件事的主对话能引用他的原话授权一路续跑。");
   if (name && budgetGate(ctx, s)) return fail(budgetGate(ctx, s));
   const flows = flowsOf(ctx.policy);
   const link = parseLink(primaryLink(s));
@@ -1053,6 +1090,7 @@ export async function flow(ctx, ref, name = "", { saidSeq = /** @type {string | 
   const url = hrefOf(usableTemplates(ctx.policy.links), link.kind, link.ref);
   writeFileSync(inputFile, JSON.stringify(input));
   writeFileSync(affairFile, JSON.stringify({ label: labelOf(s.id, s.title), key: `affair:${s.id}`, workspace: s.workspaceId, ...(url ? { url } : {}) }));
+  const args = [orch, "run", name, "--run-id", runId, "--input", `@${inputFile}`, "--affair", `@${affairFile}`, "--timeout", f.timeout];
 
   // The input took a while: the affair is looked at again as it is now, and the run is written down in the same breath, so a
   // second request (of this affair or any other) sees it before it decides.
@@ -1060,55 +1098,142 @@ export async function flow(ctx, ref, name = "", { saidSeq = /** @type {string | 
     const now = state(ctx, s.id);
     const again2 = await flowAllowed(ctx, now, name, { saidSeq: first.said ?? saidSeq, again, orch, logDir });
     if ("fail" in again2) return again2;
-    const [mark] = write(ctx, s.id, [{ kind: "flow", flow: name, runId, events: eventsFile(logDir, runId), timeoutMs: parseDuration(f.timeout) ?? 0, by: ctx.by, ...(again2.said !== null ? { said: again2.said } : {}), ...(again ? { again: true } : {}), ...(trial ? { trial: true } : {}) }]);
-    return { ...again2, mark };
+    const entry = { kind: "flow", flow: name, runId, events: eventsFile(logDir, runId), timeoutMs: parseDuration(f.timeout) ?? 0, by: ctx.by, ...(again2.said !== null ? { said: again2.said } : {}), ...(again ? { again: true } : {}), ...(trial ? { trial: true } : {}) };
+    if (!chain) {
+      write(ctx, s.id, [entry]);
+      return { ...again2, started: null };
+    }
+    const reservation = reserveChain(ctx, s.id, (fresh) => {
+      const refusal = newChainRefusal(ctx, fresh, again2.said, s);
+      if (refusal) return { fail: refusal };
+      const blocked = budgetGate(ctx, fresh);
+      if (blocked) return { fail: blocked };
+      const chainAuth = chainAuthorization(fresh, again2.said, inputPrint(name, input));
+      try { return { entry: { ...entry, chainAuth }, env: flowEnv(ctx, s.id, logDir, runId) }; }
+      catch (error) { return { fail: `准备续跑授权的本地运行配置时出错：${error.message}` }; }
+    });
+    if ("fail" in reservation) return reservation;
+    return { ...again2, started: launchFlow(ctx, { args, cwd: s.workdir, env: reservation.env, logDir, runId }) };
   });
   if ("fail" in reserved) {
     for (const file of [inputFile, affairFile]) rmSync(file, { force: true });
     return fail(reserved.fail);
   }
   const { same, lastSame, lastOutcome } = reserved;
-  const args = [orch, "run", name, "--run-id", runId, "--input", `@${inputFile}`, "--affair", `@${affairFile}`, "--timeout", f.timeout];
-  const started = await startRun({ args, cwd: s.workdir, env: runEnv(process.env, { paseoHome: ctx.paseoHome, logDir }), logDir, runId, waitMs: ctx.flowWaitMs, start: ctx.flowStart });
+  const started = await (reserved.started ?? launchFlow(ctx, { args, cwd: s.workdir, env: flowEnv(ctx, s.id, logDir), logDir, runId }));
   if (!started.ok) {
     write(ctx, s.id, [{ kind: "flow.fail", runId, why: started.why }]);
     return fail(`没起成：${started.why}`);
   }
-  const head = `起了 ${name}${f.says ? `（${f.says}）` : ""}，要你批的时候这件事会亮。`;
+  const head = `起了 ${name}${f.says ? `（${f.says}）` : ""}，要你批的时候这件事会亮。${chain ? "已记下这次运行的续跑授权。" : ""}`;
   const text = lastSame ? `${head}\n这件事 ${stamp(lastSame.at, ctx.now(), ctx.policy.tz)} 跑过一次 ${name}（${lastOutcome}），这是第${NTH[same.length + 1] ?? same.length + 1}次。` : head;
   return { ok: true, text, runId, pid: started.pid };
 }
 
-/** A button supplies the fingerprint it showed; the chat asks the command to read it. Both use the same start boundary. */
+const chainMain = (ctx, s) => byChat(ctx) && ctx.chatFor === s.id && Boolean(s.chatId) && s.chatId === (ctx.agentId || process.env.PASEO_AGENT_ID);
+
+function newChainRefusal(ctx, s, said, before) {
+  if (!chainMain(ctx, s)) return "只有这件事的主对话能引用他的原话授权一路续跑。";
+  const asked = hisSaid(s, said);
+  const lastTurn = s.lines.findLast((l) => l.kind === "chat.turn" && l.agentId === s.chatId);
+  if (!asked || lastTurn?.seq > said || Date.parse(s.chatTurn?.at) > Date.parse(asked.at)) return "原话已撤回或属于上一轮，请等他再明确授权。";
+  if (primaryLink(s) !== primaryLink(before) || s.workspaceId !== before.workspaceId || s.workdir !== before.workdir) return "事项的目标或工作区已变，请等他重新授权。";
+  return chainCancellation(s, said);
+}
+
+function flowEnv(ctx, id, logDir, runId = "") {
+  const env = runEnv(process.env, { paseoHome: ctx.paseoHome, logDir });
+  if (!runId) return env;
+  const dir = path.join(ctx.root, id, "flows");
+  mkdirSync(dir, { recursive: true });
+  return withoutRuntimeSteward(env, path.join(dir, `${runId}.orch.json`));
+}
+
+async function launchFlow(ctx, options) {
+  try {
+    return await startRun({ ...options, waitMs: ctx.flowWaitMs, start: ctx.flowStart });
+  } catch (error) {
+    return { ok: false, why: `起不来：${error.message}`, kind: null };
+  }
+}
+
+/** A button supplies the fingerprint it showed. The chat and the end watcher use the same start boundary. */
 export async function resumeFlow(ctx, ref, { runId = "", expect = "", saidSeq = /** @type {string | number} */ ("") } = {}) {
+  return continueFlow(ctx, ref, { runId, expect, saidSeq });
+}
+
+async function continueFlow(ctx, ref, { runId = "", expect = "", saidSeq = /** @type {string | number} */ (""), chain = false, name = "", automatic = false } = {}) {
   if (byLook(ctx)) return lookRefused("接着跑流程");
   const r = resolve(ctx, ref);
   if (!r.s) return fail(r.text);
   const s = r.s;
+  const newChain = chain && saidSeq !== "";
+  const reuseChain = automatic || (chain && !newChain);
+  if (chain && !chainMain(ctx, s)) return fail("只有这件事的主对话能使用续跑授权。");
   const f = runId ? s.flows.find((x) => x.runId === runId && !x.failed) : s.flows.filter((x) => !x.failed).at(-1);
   if (!f) return fail("这件事还没有起过流程。");
+  if (name && name !== f.flow) return fail(`最新一次跑的是 ${f.flow}，请核对要续跑的流程名。`);
+  if ((chain || automatic) && f.trial) return fail("这次是试跑，不能沿用或建立续跑授权。");
   const orch = orchCommand(ctx.policy, BIN);
   const logDir = logDirOf(f, orchLogDir(ctx.policy));
-  const st = await readStatus({ orch, logDir, runId: f.runId, spawnedAt: Date.parse(f.at) });
-  if (!canResume(st)) return fail(st?.state === "lost" ? "流程没了下文，要先由负责的人确认做到哪了。" : "这次没有能接着做的位置；要重来用 --again（从头，约 $0.5）。");
+  const readPoint = () => readStatus({ orch, logDir, runId: f.runId, spawnedAt: Date.parse(f.at) });
+  const st = await readPoint();
+  if (!reuseChain && !canResume(st)) return fail(st?.state === "lost" ? "流程没了下文，要先由负责的人确认做到哪了。" : "这次没有能接着做的位置；要重来用 --again（从头，约 $0.5）。");
+  if (reuseChain) {
+    const check = checkChain(ctx, s, f, st, automatic);
+    if ("fail" in check) return { ...fail(check.fail), superseded: check.superseded === true };
+  }
   const ready = await gateNotReady(ctx);
   if (ready) return fail(ready);
   const next = randomUUID();
   const reserved = await withFlowLock(ctx.root, async () => {
-    const allowed = await flowAllowed(ctx, state(ctx, s.id), st.resume.flow, { saidSeq, again: true, orch, logDir });
+    const point = chain || automatic ? await readPoint() : st;
+    if ((chain || automatic) && point?.state === "ended") ctx.flowNow.set(f.runId, { st: point });
+    if (newChain && (!canResume(point) || point.resume.flow !== f.flow || point.resume.print !== st.resume.print)) return { fail: "续跑位置或流程已变，请先核对当前运行。" };
+    const seen = state(ctx, s.id);
+    const latest = seen.flows.findLast((x) => !x.failed);
+    if ((chain || automatic) && latest?.runId !== f.runId) return { superseded: true, fail: "已有更新的运行，请看最新一次。" };
+    if (reuseChain) {
+      const check = checkChain(ctx, seen, latest, point, automatic);
+      if ("fail" in check) return check;
+    }
+    const allowed = await flowAllowed(ctx, seen, point.resume.flow, { saidSeq, again: true, orch, logDir }, reuseChain);
     if ("fail" in allowed) return allowed;
-    write(ctx, s.id, [{ kind: "flow", flow: st.resume.flow, runId: next, events: eventsFile(logDir, next), timeoutMs: f.timeoutMs, by: ctx.by, resumeOf: f.runId, ...(allowed.said !== null ? { said: allowed.said } : {}), ...(f.trial ? { trial: true } : {}) }]);
-    return allowed;
+    const args = [orch, "resume", f.runId, "--run-id", next, "--expect", expect || point.resume.print];
+    const entry = { kind: "flow", flow: point.resume.flow, runId: next, events: eventsFile(logDir, next), timeoutMs: f.timeoutMs, by: automatic ? "plugin" : ctx.by, resumeOf: f.runId, ...(allowed.said !== null ? { said: allowed.said } : {}), ...(f.trial ? { trial: true } : {}) };
+    if (!chain && !automatic) {
+      write(ctx, s.id, [entry]);
+      return { point, args, started: null };
+    }
+    const reservation = reserveChain(ctx, s.id, (fresh) => {
+      const blocked = budgetGate(ctx, fresh);
+      if (blocked) return { fail: blocked };
+      let metadata;
+      if (reuseChain) {
+        if (chain && !chainMain(ctx, fresh)) return { fail: "只有这件事的主对话能使用续跑授权。" };
+        const check = checkChain(ctx, fresh, f, point, automatic);
+        if ("fail" in check) return check;
+        metadata = { authorizedByRoot: check.root.runId, ...(automatic ? { autoResume: `自动续跑第 ${check.count} 次：上次停在「${check.reason}」` } : {}) };
+      } else {
+        const refusal = newChainRefusal(ctx, fresh, allowed.said, s);
+        if (refusal) return { fail: refusal };
+        metadata = { chainAuth: chainAuthorization(fresh, allowed.said, point.resume.print) };
+      }
+      try { return { entry: { ...entry, ...metadata }, env: flowEnv(ctx, s.id, logDir, next) }; }
+      catch (error) { return { fail: `准备续跑授权的本地运行配置时出错：${error.message}` }; }
+    });
+    if ("fail" in reservation) return reservation;
+    return { point, args, started: launchFlow(ctx, { args, cwd: s.workdir, env: reservation.env, logDir, runId: next }) };
   });
-  if ("fail" in reserved) return fail(reserved.fail);
-  const args = [orch, "resume", f.runId, "--run-id", next, "--expect", expect || st.resume.print];
-  const started = await startRun({ args, cwd: s.workdir, env: runEnv(process.env, { paseoHome: ctx.paseoHome, logDir }), logDir, runId: next, waitMs: ctx.flowWaitMs, start: ctx.flowStart });
+  if ("fail" in reserved) return { ...fail(reserved.fail), superseded: reserved.superseded === true };
+  const { args, point } = reserved;
+  const started = await (reserved.started ?? launchFlow(ctx, { args, cwd: s.workdir, env: flowEnv(ctx, s.id, logDir), logDir, runId: next }));
   if (!started.ok) {
     const why = resumeRefusal(started.why, started.kind);
     write(ctx, s.id, [{ kind: "flow.fail", runId: next, why }]);
-    return fail(why);
+    return fail(automatic ? `自动续跑没起成：${why}。请主对话核对后用 --resume --chain 再试。` : why);
   }
-  return { ok: true, text: `接着跑了：${st.resume.from}${st.resume.spends === "maybe" ? "（会再花钱）" : ""}。`, runId: next };
+  return { ok: true, text: `接着跑了：${point.resume.from}${point.resume.spends === "maybe" ? "（会再花钱）" : ""}。${newChain ? "已记下这次运行的续跑授权。" : ""}`, runId: next };
 }
 
 async function resumableLines(ctx, s) {
@@ -1307,7 +1432,7 @@ function flowLines(s, now, tz) {
   if (!shown.length) return [];
   return [
     "## 起过的流程",
-    ...shown.flatMap((f) => [`- ${f.flow}（${stamp(f.at, now, tz)} 起）：${sentenceOf(f, null, now).text}`, ...f.marks.slice(-4).map((m) => `　· ${stamp(m.at, now, tz)} ${m.text}`)]),
+    ...shown.flatMap((f) => [`- ${f.flow}（${stamp(f.at, now, tz)} 起）：${sentenceOf(f, null, now).text}`, ...(f.autoResume ? [`　· ${f.autoResume}`] : []), ...f.marks.slice(-4).map((m) => `　· ${stamp(m.at, now, tz)} ${m.text}`)]),
     "",
   ];
 }

@@ -110,7 +110,7 @@ export function createChats(deps: ChatDeps) {
   const { ctx, paseo, log } = deps;
   const checked = new Set<string>();
   const drawn = new Map<string, Drawn>();
-  const watching = new Map<string, { chatId: string; stop: () => void }>();
+  const watching = new Map<string, { chatId: string; stop: () => void; ready: Promise<boolean> }>();
   const notices = new Map<string, string>();
   /** The "this chat is long and cold" line waiting to be drawn (affair -> text). */
   const hints = new Map<string, string>();
@@ -403,13 +403,19 @@ export function createChats(deps: ChatDeps) {
     }
   }
 
-  async function hearItem(id: string, chatId: string, item: any, at = "") {
+  async function hearItem(id: string, chatId: string, item: any, at = "", strict = false) {
     if (!item) return;
     if (item.type === "user_message") {
       if (["affair-flow:", "affair-chat:"].some((prefix) => asText(item.messageId ?? item.clientMessageId).startsWith(prefix))) return;
       const text = asText(item.text).trim();
       if (text) heard.add(chatId);
-      if (text) await ops.hear(ctx, id, text, { messageId: asText(item.messageId) || asText(item.clientMessageId), at }).catch((error: unknown) => log(`${id}: could not note what he typed: ${(error as Error).message}`));
+      if (text) {
+        const result = await ops.hear(ctx, id, text, { messageId: asText(item.messageId) || asText(item.clientMessageId), at }).catch((error: unknown) => {
+          if (strict) throw error;
+          log(`${id}: could not note what he typed: ${(error as Error).message}`);
+        });
+        if (strict && !result?.ok) throw new Error("could not record a user message");
+      }
     } else if (item.type === "tool_call" && (item.name === "agent_message" || item.agentMessage)) {
       // Sent into the chat by another session: put down, but not as his word.
       const text = asText(item.agentMessage?.text ?? item.detail?.text).trim();
@@ -419,23 +425,57 @@ export function createChats(deps: ChatDeps) {
   }
 
   /** Listens to the affair's chat; what was typed while nobody listened (the plugin was restarted) is read from the end of it. */
-  async function listen(id: string): Promise<void> {
+  async function listen(id: string): Promise<boolean> {
     const s = deps.state(id);
     const chatId: string | null = s.chatId;
     const now = watching.get(id);
-    if (now && now.chatId === chatId) return;
+    if (now && now.chatId === chatId) return now.ready;
     now?.stop();
     watching.delete(id);
-    if (!chatId || stopped) return;
+    if (!chatId || stopped) return false;
     const handle = paseo.agents.ref(chatId);
     const sub = handle.timeline.subscribe((event) => onEvent(id, chatId, event));
-    watching.set(id, { chatId, stop: () => sub() });
-    try {
+    const ready = (async () => {
       await sub.ready;
       const tail = await handle.timeline.refetch({ limit: 40 });
       for (const entry of tail.entries ?? []) await hearItem(id, chatId, entry.item, asText((entry as { timestamp?: unknown }).timestamp));
-    } catch (error) {
+      return true;
+    })().catch((error) => {
+      if (watching.get(id)?.ready === ready) {
+        sub();
+        watching.delete(id);
+      }
       log(`${id}: listening to the chat failed: ${(error as Error).message}`);
+      return false;
+    });
+    watching.set(id, { chatId, stop: () => sub(), ready });
+    return ready;
+  }
+
+  /** Catch up on his words after a restart before the plugin spends a saved authorization. */
+  async function recordRecentWords(id: string, since: string): Promise<boolean> {
+    const chatId: string | null = deps.state(id).chatId;
+    if (!chatId || !await listen(id)) return false;
+    const timeline = paseo.agents.ref(chatId).timeline;
+    try {
+      let page = await timeline.refetch({ direction: "tail", limit: 100 });
+      const cutoff = Date.parse(since);
+      for (;;) {
+        let reached = false;
+        for (const entry of page.entries ?? []) {
+          const timestamp = asText((entry as { timestamp?: unknown }).timestamp);
+          if (Date.parse(timestamp) < cutoff) reached = true;
+          else if (entry.item?.type === "user_message") await hearItem(id, chatId, entry.item, timestamp, true);
+        }
+        if (reached || !page.hasOlder) return deps.state(id).chatId === chatId;
+        if (!page.startCursor) return false;
+        const cursor = page.startCursor;
+        page = await timeline.refetch({ direction: "before", cursor, limit: 100 });
+        if (page.startCursor === cursor) return false;
+      }
+    } catch (error) {
+      log(`${id}: checking for new instructions before resuming: ${(error as Error).message}`);
+      return false;
     }
   }
 
@@ -545,10 +585,13 @@ export function createChats(deps: ChatDeps) {
       if (!f.outcome || s.lines.some((l: any) => l.kind === "flow.told" && l.runId === f.runId)) continue;
       const end = f.marks.find((m: any) => m.key === "end");
       const look = s.lines.find((l: any) => l.kind === "flow.look" && l.runId === f.runId);
-      if (!look || !end) continue;
-      const wake = s.wakes.find((w: any) => w.seq > end.seq && w.why.includes(`ring:flow:${f.runId}`));
-      const failed = s.lines.some((l: any) => l.kind === "wake.end" && l.seq > look.seq && l.state === "failed");
-      if (look.ok && !failed && !(wake && (wake.reported || s.lines.some((l: any) => l.kind === "wake.end" && l.seq > wake.seq)))) continue;
+      if (!end) continue;
+      if (!f.marks.some((m: any) => m.key === "chain-stop")) {
+        if (!look) continue;
+        const wake = s.wakes.find((w: any) => w.seq > end.seq && w.why.includes(`ring:flow:${f.runId}`));
+        const failed = s.lines.some((l: any) => l.kind === "wake.end" && l.seq > look.seq && l.state === "failed");
+        if (look.ok && !failed && !(wake && (wake.reported || s.lines.some((l: any) => l.kind === "wake.end" && l.seq > wake.seq)))) continue;
+      }
       const record = (ok: boolean, why = "") => deps.write(id, [{ kind: "flow.told", runId: f.runId, agentId: s.chatId, ok, ...(why ? { why } : {}) }]);
       if (!s.chatId) { record(false, "聊天不存在，没发"); continue; }
       const handle = paseo.agents.ref(s.chatId);
@@ -619,5 +662,5 @@ export function createChats(deps: ChatDeps) {
     if (listing) await (await listing).subscription?.release();
   }
 
-  return { sync, ensure, draw, listen, tellFinished, tellDrive, canArchive, stop };
+  return { sync, ensure, draw, listen, recordRecentWords, tellFinished, tellDrive, canArchive, stop };
 }

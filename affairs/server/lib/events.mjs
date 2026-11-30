@@ -283,7 +283,7 @@ export function eventsOf(state, now, policy, lc, helpers) {
         // A flow he had started: one row, with the words that asked for it. One the runtime turned away at once never started.
         if (state.flows?.find((f) => f.seq === l.seq)?.failed) break;
         const asked = Number.isInteger(l.said) ? saidBy.get(l.said) : null;
-        const began = asked ? `起了（你说：「${clip(String(asked.text).replace(/\s+/g, " ").trim(), 40)}」）` : "起了";
+        const began = l.autoResume ?? (asked ? `起了（你说：「${clip(String(asked.text).replace(/\s+/g, " ").trim(), 40)}」）` : "起了");
         // One row for the whole run; its steps are under it. The row says how it stands: the latest step.
         const row = add(l, { kind: "flow", label: `流程 · ${l.flow}`, text: "在跑", kids: [{ ms: Date.parse(l.at), text: began }] });
         flowRows.set(l.runId, row);
@@ -293,8 +293,10 @@ export function eventsOf(state, now, policy, lc, helpers) {
         const row = flowRows.get(l.runId);
         if (!row || row.kids.some((k) => k.key === l.key)) break;
         row.kids.push({ ms: Date.parse(l.at), text: String(l.text ?? ""), key: l.key });
-        row.text = String(l.text ?? "");
-        row.tone = l.tone === "red" ? "red" : "normal";
+        if (l.key !== "chain-stop") {
+          row.text = String(l.text ?? "");
+          row.tone = l.tone === "red" ? "red" : "normal";
+        }
         row.changed = true;
         if (l.key === "end") row.strong = true;
         break;

@@ -251,7 +251,7 @@ export function createEngine(deps: EngineDeps) {
     if (!s.id) return;
     refreshWork(ctx, s);
     // The runs started for this affair: what has happened to them is written down before anything is drawn from the log.
-    await ops.flowSync(ctx, id).catch((error: unknown) => log(`${id}: following the run: ${(error as Error).message}`));
+    await ops.flowSync(ctx, id, async (since: string) => chats ? chats.recordRecentWords(id, since) : false).catch((error: unknown) => log(`${id}: following the run: ${(error as Error).message}`));
     if (deps.paseo) sessions.set(id, await dispatchCosts(ctx, id, deps.paseo, { charge: modeOf(s, ctx.policy) === "drive" }));
     s = state(id);
     const question = budgetQuestion(ctx, s);

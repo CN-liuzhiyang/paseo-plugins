@@ -33,7 +33,7 @@ const usage = {
   note: "note <编号|名字> --said -|--file F [--deadline T]\nnote <编号> --mine --said -|--file F [--said-seq N]\n对话和 attach 的会话用 --mine，≤120 字；这是自己的结论，不是他说的话，也不改现在。",
   answer: "answer <问题编号> [--said -|--file F] [--said-seq N]\n本人给原话；主对话默认取这一轮最新原话，必须在问题出现以后，不能替他编答案。",
   report: 'report <编号> --file F.json|--stdin [--from chat]\nJSON：{status, entry, facts:[], drop:[], next:{at,waitingFor,waitingOn,why,earlyIf:[],evidence:[{quote,from}],remind,appeal}, watches:[], ask:{title,line,options:[]}, finish:{kind:"done|stop",summary,evidence:{quote,from}}}\n主对话先 brief --chat，再 --from chat；每项可省，facts 新增、drop 删旧；不用 watches。看一眼的 facts 整组替换，entry ≤32 字（40 字以上拒绝），status ≤40 字。next 必须是未来的本地时间，引用出处用 said:N、answer:问题编号、reader:rN；finish 必须带证据，不带 next。拒绝时只补指出的字段，最多三次。',
-  flow: "flow <编号> [流程] [--said-seq N] [--again] [--resume|--trial]\n不写流程列出可起及可续。默认取这一轮他最新一句，一句只能起一次；--again 从头新起，--resume 按真实续跑点继续；--trial 只在他明确试跑时新起使用。模板通知不能授权再起。",
+  flow: "flow <编号> [流程] [--said-seq N] [--again] [--resume|--trial] [--chain]\n不写流程列出可起及可续。默认取这一轮他最新一句，一句只能起一次；--again 从头新起，--resume 按真实续跑点继续；--trial 只在他明确试跑时新起使用。\n他说本次一路跑下去，主对话起流程时加 --chain，或续跑时加 --resume --chain --said-seq N 记下新授权。修好流程后，用 --resume --chain 沿用本次有效授权。试跑不能加 --chain，发布仍由他点确认卡。",
   pause: "pause <编号|名字> --until \"YYYY-MM-DD HH:mm\" [--said -|--file F] [--said-seq N]\n主对话默认用这一轮最新的话；远于上限必须有他明说日期的原话。",
   stop: "stop <编号|名字> [--said -|--file F]：他说不用盯了才停，并收起事项文档。",
   resume: "resume <编号|名字>：重新盯，取回办完前的文档。",

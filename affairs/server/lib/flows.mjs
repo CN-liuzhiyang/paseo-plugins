@@ -98,14 +98,15 @@ export function flowFinishedMessage(ctx, s, f, st) {
   const began = localParts(Date.parse(f.at), ctx.policy.tz).text.slice(5);
   const cost = Number.isFinite(st?.costUsd ?? f.costUsd) ? `$${(st?.costUsd ?? f.costUsd).toFixed(3)}` : "";
   const result = f.marks.find((m) => m.key === "end")?.text ?? outcomeText(f.outcome);
+  const chainStop = f.marks.find((m) => m.key === "chain-stop")?.text;
   const again = sameSpotAgain(s.flows ?? [], f, st);
   const resume = canResume(st) && !again ? `可以接着跑：${st.resume.from}${st.resume.spends === "maybe" ? "（会再花钱）" : ""}；只在他说要之后才接着跑。` : again ? "刚接着跑过一次，同一处又停了，先别再接着跑。" : f.outcome === "done" ? "" : f.outcome === "lost" ? "不能直接接着跑，先由负责的人确认做到哪了。" : !st ? "没拿到能否接着跑的状态，先查清楚，别猜。" : "没有能接着做的位置，不能接着跑；要重来得从头新起（约 $0.5）。";
   return [
     `事项 ${s.id} 的流程 ${f.flow} 第 ${nth} 次（${began} 起的那次）结束了：${result}。${cost ? `花费 ${cost}。` : "花费未拿到。"}`,
     f.outcome === "done" ? `结果：${st?.summary || f.summary || "没有另写摘要"}。` : "",
     f.trial ? "这是试跑，没有提交。" : "",
-    resume,
-    "先看最新进展，再用一两句话告诉他。只汇报，不要再起任何东西；这条不是他的授权。",
+    chainStop || resume,
+    chainStop ? "先按上面的原因处理，再用一两句话告诉他。" : "先看最新进展，再用一两句话告诉他。只汇报，不要再起任何东西；这条不是他的授权。",
   ].filter(Boolean).join("\n");
 }
 
@@ -316,7 +317,7 @@ export function endWords(st) {
   const tail = cost ? ` · ${cost}` : "";
   if (st.state === "lost") return ["没了下文，不知道做到哪了", true];
   if (st.outcome === "done") return [`做完了${st.summary ? `：${clip(st.summary, 50)}` : ""}${tail}`, false];
-  if (st.outcome === "stopped") return [`${st.stop?.title ? `停在「${clip(st.stop.title, 30)}」` : "停了"}${st.stop?.reason ? `：${clip(st.stop.reason, 50)}` : ""}${tail}`, true];
+  if (st.outcome === "stopped") return [`${st.stop?.title ? `停在「${clip(st.stop.title, 30)}」` : "停了"}${st.stop?.reason ? `：${clip(st.stop.reason.replace(/^Flow(?:Wait:(?:CI|release)|NeedsHuman:review) /, ""), 50)}` : ""}${tail}`, true];
   if (st.outcome === "timeout") return [`超时停了${tail}`, true];
   return [`出错停了${errorWords(st.error)}${tail}`, true];
 }

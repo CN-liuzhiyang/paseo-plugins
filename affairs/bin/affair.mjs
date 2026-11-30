@@ -16,7 +16,7 @@ const USAGE = help().text;
 function parse(argv) {
   const flags = {};
   const rest = [];
-  const bool = new Set(["log", "json", "stdin", "no-wait", "force", "mine", "chat", "again", "resume", "trial", "remove"]);
+  const bool = new Set(["log", "json", "stdin", "no-wait", "force", "mine", "chat", "again", "resume", "trial", "chain", "remove"]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith("--")) {
@@ -116,7 +116,7 @@ async function main() {
       result = ops.undo(ctx, need(arg, "编号"));
       break;
     case "flow":
-      result = await ops.flow(ctx, need(arg, "编号"), rest[2] ?? "", { saidSeq: flags["said-seq"] ?? "", again: flags.again === true, resume: flags.resume === true, trial: flags.trial === true });
+      result = await ops.flow(ctx, need(arg, "编号"), rest[2] ?? "", { saidSeq: flags["said-seq"] ?? "", again: flags.again === true, resume: flags.resume === true, trial: flags.trial === true, chain: flags.chain === true });
       break;
     case "show":
       result = ops.show(ctx, need(arg, "编号"), { log: flags.log });
