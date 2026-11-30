@@ -4,12 +4,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { createChats, type ChatPaseo } from "../server/chat";
-import { chainStop, inputPrint } from "../server/lib/flow-chain.mjs";
+import { chainStop, checkChain, inputPrint } from "../server/lib/flow-chain.mjs";
 import { eventsOf } from "../server/lib/events.mjs";
 import { eventsFile } from "../server/lib/flows.mjs";
 import { linkContext } from "../server/lib/links.mjs";
 import { append, fold, read } from "../server/lib/log.mjs";
 import * as ops from "../server/lib/ops.mjs";
+import { policyProblems } from "../server/lib/policy.mjs";
 import { pointPrint } from "../../orchestration/runtime/resume-point.mjs";
 import { world } from "./kit";
 
@@ -19,6 +20,8 @@ const CHAT = "main-chat";
 const INPUT = { to: "v0.18.1", mode: "live" };
 const POINT = { flow: FLOW, input: INPUT, from: "核对 CI", spends: "maybe" };
 const ERROR = { name: "FlowRetryable:ci:Error", message: "network unavailable" };
+const BLOCKED = { name: "RepairBlocked", message: "macOS runner unavailable" };
+const RESOLUTION = "查明原因：GitHub 没有分配 macOS runner。\n已重跑失败任务，核对新任务已分配机器。\n";
 
 type Run = {
   runId: string;
@@ -27,6 +30,7 @@ type Run = {
   chainAuth?: { said: number; inputPrint: string };
   authorizedByRoot?: string;
   autoResume?: string;
+  resolved?: { text: string; stopPrint: string };
   trial?: boolean;
   resumeOf?: string;
   marks: Array<{ key: string; text: string }>;
@@ -104,14 +108,18 @@ function setup() {
     const said = await hear("用 paseo-sync 一路跑下去，发布前让我确认");
     return cli("--chain", "--said-seq", String(said.seq));
   };
-  const finish = (runId: string, details: Record<string, unknown> = {}, gates: string[] = []) => {
+  const finish = (runId: string, details: Record<string, unknown> = {}, gates: string[] = [], releaseAction = "") => {
     const file = eventsFile(logs, runId);
     const current = readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line));
     const ts = new Date().toISOString();
-    const changes = gates.flatMap((outcome, i) => {
+    const changes: Array<Record<string, unknown>> = gates.flatMap((outcome, i) => {
       const start = { kind: "call.start", type: "gate", callId: `gate-${i}`, title: "发布前确认" };
       return outcome === "waiting" ? [start] : [start, { kind: "call.end", callId: `gate-${i}`, ok: true, output: { outcome } }];
     });
+    if (releaseAction) {
+      changes.unshift({ kind: "phase.start", phase: "release" }, { kind: "call.start", type: "do", callId: "action", name: releaseAction, title: releaseAction, phase: "release" });
+      changes.push({ kind: "call.end", callId: "action", ok: false }, { kind: "phase.end", phase: "release" });
+    }
     const end = { kind: "run.end", outcome: "failed", error: ERROR, cost: { totalUsd: 0.1 }, resume: POINT, ...details };
     const all = [...current, ...[...changes, end].map((ev, i) => ({ v: 1, seq: current.length + i, runId, ts, ...ev }))];
     writeFileSync(file, all.map((ev) => JSON.stringify(ev)).join("\n") + "\n");
@@ -120,8 +128,14 @@ function setup() {
   const launches = () => readFileSync(launchFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
   const scan = (instance = w.ctx) => ops.flowSync(instance, ID);
   const manual = () => ops.flow(main(), ID, FLOW, { resume: true, chain: true });
+  const textFile = (name: string, text: string) => {
+    w.file(name, text);
+    return path.join(w.dir, name);
+  };
+  const resolutionFile = textFile("resolved.txt", RESOLUTION);
+  const resolved = () => ops.flow(main(), ID, FLOW, { resume: true, chain: true, resolvedFile: resolutionFile });
   const failNextLaunch = () => writeFileSync(refuseFile, "refuse");
-  return { ...w, state, put, lines, cli, start, hear, finish, runs, launches, scan, manual, failNextLaunch, main, ctx };
+  return { ...w, state, put, lines, cli, start, hear, finish, runs, launches, scan, manual, resolved, resolutionFile, textFile, failNextLaunch, main, ctx };
 }
 
 test("CLI chain authorization survives reload, retries once, hands back, resumes in chat, and ends", async () => {
@@ -209,6 +223,7 @@ test("classification requires a known retry signal and keeps the publication gat
   for (const state of ["waiting", "denied", "expired", "error"]) assert.match(chainStop({ ...base, gates: [{ state }] }).refusal!, /确认卡/);
   for (const name of ["FlowNeedsHuman", "ResolutionNeedsHuman", "ResolutionScopeViolation", "ResolutionAgentUnsettled", "RepairBlocked", "RepairInterrupted", "RepairBudgetExceeded", "RepairRoundsExceeded", "RepairProtectedFile"]) {
     assert.ok(chainStop({ ...base, error: { name, message: "arbitrary language" } }).refusal, name);
+    assert.ok(chainStop({ ...base, error: { name, message: "arbitrary language" } }, true).fingerprint, name);
   }
   for (const stop of [{ outcome: "failed", error: { name: "UnknownError" } }, { outcome: "stopped", stop: { reason: "FlowNeedsHuman:review review asks for changes" } }, { outcome: "timeout" }, { state: "lost" }]) {
     assert.ok(chainStop({ ...base, ...stop }).refusal, JSON.stringify(stop));
@@ -325,4 +340,155 @@ test("a fresh statement can authorize resuming an old run, with default limit 10
   assert.equal(w.runs().at(-1)!.chainAuth, undefined);
   assert.equal(w.runs().at(-1)!.authorizedByRoot, undefined);
   assert.equal(w.launches().length, 13);
+});
+
+test("CLI resolution leaves an audit trail and refuses a third resume at the same stop", async () => {
+  const w = setup();
+  const first = await w.start();
+  assert.equal(first.ok, true, first.text);
+  w.finish(first.runId, { error: { ...BLOCKED, message: `${BLOCKED.message} at 2026-11-30T10:12:11Z` } });
+  await w.scan();
+  const args = ["--resume", "--chain"];
+  const missing = w.cli(...args);
+  assert.match(missing.text, /查明并处理后用 --resume --chain --resolved-file/);
+  assert.match(w.runs()[0].marks.find((m) => m.key === "chain-stop")!.text, /--resolved-file/);
+  assert.match(w.cli(...args, "--resolved-file").text, /要带一个/);
+  assert.match(w.cli(...args, "--resolved-file", path.join(w.dir, "missing.txt")).text, /读不到/);
+  assert.match(w.cli(...args, "--resolved-file", w.textFile("empty.txt", "\uFEFF  \r\n")).text, /不能为空/);
+  assert.match(w.cli(...args, "--resolved-file", w.textFile("long.txt", "字".repeat(501))).text, /最多 500 字/);
+  const malformed = path.join(w.dir, "invalid.txt");
+  writeFileSync(malformed, Buffer.from([0xc3, 0x28]));
+  assert.match(w.cli(...args, "--resolved-file", malformed).text, /UTF-8/);
+  assert.match(w.cli("--resume", "--resolved-file", w.resolutionFile).text, /只和 --resume --chain/);
+  assert.match(w.cli("--chain", "--resolved-file", w.resolutionFile).text, /只和 --resume --chain/);
+  assert.match(w.cli(...args, "--said-seq", String(w.runs()[0].said), "--resolved-file", w.resolutionFile).text, /沿用已有授权/);
+  assert.equal(w.launches().length, 1);
+
+  const withFile = () => w.cli(...args, "--resolved-file", w.resolutionFile);
+  const second = withFile();
+  assert.equal(second.ok, true, second.text);
+  const timeline = eventsOf(w.state(), w.now(), w.ctx().policy, linkContext(w.ctx().policy, "gcp:12345"), { labelOf: (tool: string) => ({ name: tool }) });
+  assert.ok(timeline.items.some((row: any) => row.kind === "flow" && row.children[0].text === `主对话查明并处理后续跑：${RESOLUTION.trim().replace(/\s+/g, " ")}`));
+  assert.equal(w.lines().find((l) => l.kind === "flow" && l.runId === second.runId).resolved.text, RESOLUTION);
+  assert.equal(w.runs()[1].said, null);
+  assert.equal(w.runs()[1].authorizedByRoot, first.runId);
+  assert.equal(w.launches()[1].expect, pointPrint(POINT));
+
+  w.finish(second.runId, { error: { ...BLOCKED, message: `${BLOCKED.message} at 2026-11-30T10:13:12Z` } });
+  const third = withFile();
+  assert.equal(third.ok, true, third.text);
+  assert.equal(w.runs()[1].resolved?.stopPrint, w.runs()[2].resolved?.stopPrint);
+  w.finish(third.runId, { error: { ...BLOCKED, message: `${BLOCKED.message} at 2026-11-30T10:14:13Z` } });
+  const refused = withFile();
+  assert.equal(refused.ok, false);
+  assert.match(refused.text, /同一处重复停，主对话的处理没解决问题，请他看/);
+  assert.equal(w.launches().length, 3);
+  if (process.env.AFFAIR_CHAIN_TRANSCRIPT) {
+    for (const step of [first, missing, second, third, refused]) console.log(step.text);
+  }
+});
+
+test("three distinct human stops spend the default resolution allowance, including review before publication", async () => {
+  const w = setup();
+  let run = await w.start();
+  assert.equal(run.ok, true, run.text);
+  for (const name of ["FlowNeedsHuman", "RepairProtectedFile", "review"]) {
+    if (name === "review") w.finish(run.runId, { outcome: "stopped", stop: { reason: "FlowNeedsHuman:review update the tests" }, error: null }, [], "review");
+    else w.finish(run.runId, { error: { name, message: `different problem: ${name}` } });
+    run = await w.resolved();
+    assert.equal(run.ok, true, run.text);
+  }
+  w.finish(run.runId, { error: BLOCKED });
+  assert.match((await w.resolved()).text, /查明后续跑的上限（3 次）/);
+  assert.equal(w.launches().length, 4);
+});
+
+test("configured resolution allowance counts only launched resolutions", async () => {
+  const w = setup();
+  const first = await w.start();
+  w.finish(first.runId, { error: BLOCKED });
+  w.ctx().policy.flows.chainMaxResolvedResumes = -1;
+  assert.ok(policyProblems(w.ctx().policy).some((problem) => problem.key === "flows.chainMaxResolvedResumes"));
+  w.ctx().policy.flows.chainMaxResolvedResumes = 0;
+  assert.match((await w.resolved()).text, /上限（0 次）/);
+  w.ctx().policy.flows.chainMaxResolvedResumes = 1;
+  w.failNextLaunch();
+  assert.match((await w.resolved()).text, /没接上/);
+  assert.equal(w.runs().length, 1);
+  const second = await w.resolved();
+  assert.equal(second.ok, true, second.text);
+  w.finish(second.runId, { error: { ...BLOCKED, message: "different issue" } });
+  assert.match((await w.resolved()).text, /查明后续跑的上限（1 次）/);
+});
+
+test("resolved file cannot override chain, budget, scope or end-state checks", async (t) => {
+  type Fixture = ReturnType<typeof setup>;
+  const cases: Array<{
+    name: string; reason: RegExp;
+    start?: (w: Fixture) => Promise<any>;
+    change?: (w: Fixture) => void | Promise<unknown>;
+    detail?: Record<string, unknown>; gate?: string; releaseAction?: string;
+  }> = [
+    { name: "waiting", gate: "waiting", reason: /等他点确认卡/ },
+    { name: "denied", gate: "denied", reason: /确认卡被拒绝/ },
+    { name: "expired", gate: "expired", reason: /确认卡已超时/ },
+    { name: "tag before gate", releaseAction: "tag", reason: /打 tag 阶段/ },
+    { name: "tag after approval", releaseAction: "tag", gate: "allowed", reason: /打 tag 阶段/ },
+    { name: "unidentified release step", releaseAction: "unknown", reason: /无法确认发布阶段/ },
+    { name: "budget", change: (w) => { w.put([{ kind: "mode", mode: "drive" }, { kind: "budget", usd: 0.10 }]); }, reason: /额度已用完/ },
+    { name: "daily cap", change: (w) => { w.ctx().policy.flows.perDay = 1; }, reason: /一天的上限/ },
+    { name: "total cap", change: (w) => { w.ctx().policy.flows.chainMaxResumes = 0; }, reason: /已到续跑上限（0 次）/ },
+    { name: "paused", change: (w) => w.hear("我先暂停一下"), reason: /他说过暂停/ },
+    { name: "stopped", change: (w) => w.hear("这次停止"), reason: /他说过暂停/ },
+    { name: "ended", change: (w) => w.hear("这次结束"), reason: /他说过暂停/ },
+    { name: "closed", change: (w) => { w.put([{ kind: "status", status: "done" }]); }, reason: /事项已关闭/ },
+    { name: "withdrawn", change: (w) => { w.put([{ kind: "undo", target: w.runs()[0].said }]); }, reason: /授权原话已撤回/ },
+    { name: "expired chain", change: (w) => w.advance(24 * 60 * 60_000), reason: /24 小时/ },
+    { name: "different workspace", change: (w) => { w.put([{ kind: "workspace", workspaceId: "another" }]); }, reason: /目标或工作区已变/ },
+    { name: "different target", detail: { resume: { ...POINT, input: { ...INPUT, to: "v0.18.2" } } }, reason: /输入已变/ },
+    { name: "different mode", detail: { resume: { ...POINT, input: { ...INPUT, mode: "dry" } } }, reason: /模式或输入已变/ },
+    { name: "different input", detail: { resume: { ...POINT, input: { ...INPUT, pollIntervalMs: 42 } } }, reason: /输入已变/ },
+    { name: "timeout", detail: { outcome: "timeout" }, reason: /流程超时/ },
+    { name: "no resume point", detail: { resume: null }, reason: /没有明确的续跑位置/ },
+    { name: "no chain", start: async (w) => { await w.hear("跑一次"); return w.cli(); }, reason: /没有续跑授权/ },
+    { name: "trial", start: async (w) => { await w.hear("试跑"); return w.cli("--trial"); }, reason: /这次是试跑/ },
+    { name: "changed main chat", change: (w) => { w.put([{ kind: "chat", agentId: "new-chat" }]); }, reason: /只有这件事的主对话/ },
+    { name: "ordinary retry", detail: { error: ERROR }, reason: /只用于需要人工处理/ },
+  ];
+  for (const { name, reason, start, change, detail, gate, releaseAction } of cases) await t.test(name, async () => {
+    const w = setup();
+    const run = await (start ? start(w) : w.start());
+    assert.equal(run.ok, true, run.text);
+    w.finish(run.runId, { error: BLOCKED, ...detail }, gate ? [gate] : [], releaseAction);
+    await change?.(w);
+    const result = await w.resolved();
+    assert.equal(result.ok, false, result.text);
+    assert.match(result.text, reason);
+    assert.equal(w.launches().length, 1);
+  });
+});
+
+test("only one concurrent resolution launches and a newer run supersedes a stale stop", async () => {
+  const w = setup();
+  const first = await w.start();
+  w.finish(first.runId, { error: BLOCKED });
+  const stopped = { state: "ended", outcome: "failed", flow: FLOW, error: BLOCKED, resume: { ...POINT, print: pointPrint(POINT) } };
+  const replies = await Promise.all([w.resolved(), w.resolved()]);
+  assert.equal(replies.filter((reply) => reply.ok).length, 1);
+  assert.match(replies.find((reply) => !reply.ok)!.text, /已有更新的运行/);
+  assert.match(checkChain(w.ctx(), w.state(), w.runs()[0], stopped, false, true).fail!, /已有更新的运行/);
+  assert.equal(w.launches().length, 2);
+});
+
+test("a recent resume cannot extend the 24-hour window for resolutions", async () => {
+  const w = setup();
+  const first = await w.start();
+  w.finish(first.runId);
+  w.advance(23 * 60 * 60_000);
+  const second = await w.manual();
+  assert.equal(second.ok, true, second.text);
+  w.finish(second.runId, { error: BLOCKED });
+  w.advance(60 * 60_000);
+  assert.match((await w.resolved()).text, /续跑授权已超过 24 小时/);
+  assert.equal(w.launches().length, 2);
 });

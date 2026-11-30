@@ -1046,13 +1046,14 @@ async function flowAllowed(ctx, s, name, { saidSeq, again, orch, logDir }, autho
  * and only then is the run written down and started; one that could not be started is taken back (`flow.fail`).
  * @returns {Promise<Result>}
  */
-export async function flow(ctx, ref, name = "", { saidSeq = /** @type {string | number} */ (""), again = false, resume = false, trial = false, chain = false } = {}) {
+export async function flow(ctx, ref, name = "", { saidSeq = /** @type {string | number} */ (""), again = false, resume = false, trial = false, chain = false, resolvedFile = /** @type {string | undefined} */ (undefined) } = {}) {
   if (byLook(ctx)) return lookRefused("起流程");
   if (trial && resume) return fail("试跑只在新起流程时选；接着跑会沿用原来的模式，别同时加 --trial 和 --resume。");
   if (trial && !name) return fail("试跑要写流程名；先不加 --trial 查看能起哪些流程。");
   if (trial && chain) return fail("试跑不能带续跑授权，请去掉 --chain。");
+  if (resolvedFile !== undefined && (!resume || !chain || again || saidSeq !== "")) return fail("--resolved-file 只和 --resume --chain 一起使用，沿用已有授权。");
   if (chain && !name && !resume) return fail("要授权一路续跑，请写流程名。");
-  if (resume) return continueFlow(ctx, ref, { saidSeq, chain, name: chain ? name : "" });
+  if (resume) return continueFlow(ctx, ref, { saidSeq, chain, name: chain ? name : "", resolvedFile });
   const r = resolve(ctx, ref);
   if (!r.s) return fail(r.text);
   const { s } = r;
@@ -1162,7 +1163,25 @@ export async function resumeFlow(ctx, ref, { runId = "", expect = "", saidSeq = 
   return continueFlow(ctx, ref, { runId, expect, saidSeq });
 }
 
-async function continueFlow(ctx, ref, { runId = "", expect = "", saidSeq = /** @type {string | number} */ (""), chain = false, name = "", automatic = false } = {}) {
+function readResolution(file) {
+  const limit = 500;
+  if (!file) return { fail: "--resolved-file 要带一个 UTF-8 文本文件。" };
+  let text;
+  try {
+    const info = statSync(file);
+    if (!info.isFile()) return { fail: "--resolved-file 要指向一个 UTF-8 文本文件。" };
+    if (info.size > limit * 4 + 3) return { fail: `处理说明最多 ${limit} 字。` };
+    text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(file));
+  } catch {
+    return { fail: "读不到 --resolved-file 的 UTF-8 文本，请检查路径和编码。" };
+  }
+  if (!text.trim()) return { fail: "处理说明不能为空，请写明查到的原因和做过的处理。" };
+  if ([...text].length > limit) return { fail: `处理说明最多 ${limit} 字。` };
+  const secret = refuseSecret(text);
+  return secret ? { fail: secret.text } : { text };
+}
+
+async function continueFlow(ctx, ref, { runId = "", expect = "", saidSeq = /** @type {string | number} */ (""), chain = false, name = "", automatic = false, resolvedFile = /** @type {string | undefined} */ (undefined) } = {}) {
   if (byLook(ctx)) return lookRefused("接着跑流程");
   const r = resolve(ctx, ref);
   if (!r.s) return fail(r.text);
@@ -1174,14 +1193,19 @@ async function continueFlow(ctx, ref, { runId = "", expect = "", saidSeq = /** @
   if (!f) return fail("这件事还没有起过流程。");
   if (name && name !== f.flow) return fail(`最新一次跑的是 ${f.flow}，请核对要续跑的流程名。`);
   if ((chain || automatic) && f.trial) return fail("这次是试跑，不能沿用或建立续跑授权。");
+  const resolved = resolvedFile !== undefined;
+  const resolution = resolved ? readResolution(resolvedFile) : null;
+  if (resolution && "fail" in resolution) return fail(resolution.fail);
   const orch = orchCommand(ctx.policy, BIN);
   const logDir = logDirOf(f, orchLogDir(ctx.policy));
   const readPoint = () => readStatus({ orch, logDir, runId: f.runId, spawnedAt: Date.parse(f.at) });
   const st = await readPoint();
   if (!reuseChain && !canResume(st)) return fail(st?.state === "lost" ? "流程没了下文，要先由负责的人确认做到哪了。" : "这次没有能接着做的位置；要重来用 --again（从头，约 $0.5）。");
+  let stopPrint;
   if (reuseChain) {
-    const check = checkChain(ctx, s, f, st, automatic);
+    const check = checkChain(ctx, s, f, st, automatic, resolved);
     if ("fail" in check) return { ...fail(check.fail), superseded: check.superseded === true };
+    stopPrint = check.stopPrint;
   }
   const ready = await gateNotReady(ctx);
   if (ready) return fail(ready);
@@ -1194,8 +1218,9 @@ async function continueFlow(ctx, ref, { runId = "", expect = "", saidSeq = /** @
     const latest = seen.flows.findLast((x) => !x.failed);
     if ((chain || automatic) && latest?.runId !== f.runId) return { superseded: true, fail: "已有更新的运行，请看最新一次。" };
     if (reuseChain) {
-      const check = checkChain(ctx, seen, latest, point, automatic);
+      const check = checkChain(ctx, seen, latest, point, automatic, resolved);
       if ("fail" in check) return check;
+      if (resolved && check.stopPrint !== stopPrint) return { fail: "停点已变，请先核对当前运行再写处理说明。" };
     }
     const allowed = await flowAllowed(ctx, seen, point.resume.flow, { saidSeq, again: true, orch, logDir }, reuseChain);
     if ("fail" in allowed) return allowed;
@@ -1211,9 +1236,13 @@ async function continueFlow(ctx, ref, { runId = "", expect = "", saidSeq = /** @
       let metadata;
       if (reuseChain) {
         if (chain && !chainMain(ctx, fresh)) return { fail: "只有这件事的主对话能使用续跑授权。" };
-        const check = checkChain(ctx, fresh, f, point, automatic);
+        const check = checkChain(ctx, fresh, f, point, automatic, resolved);
         if ("fail" in check) return check;
-        metadata = { authorizedByRoot: check.root.runId, ...(automatic ? { autoResume: `自动续跑第 ${check.count} 次：上次停在「${check.reason}」` } : {}) };
+        metadata = {
+          authorizedByRoot: check.root.runId,
+          ...(automatic ? { autoResume: `自动续跑第 ${check.count} 次：上次停在「${check.reason}」` } : {}),
+          ...(resolution ? { resolved: { text: resolution.text, stopPrint: check.stopPrint } } : {}),
+        };
       } else {
         const refusal = newChainRefusal(ctx, fresh, allowed.said, s);
         if (refusal) return { fail: refusal };

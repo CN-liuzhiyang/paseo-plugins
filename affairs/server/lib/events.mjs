@@ -283,7 +283,9 @@ export function eventsOf(state, now, policy, lc, helpers) {
         // A flow he had started: one row, with the words that asked for it. One the runtime turned away at once never started.
         if (state.flows?.find((f) => f.seq === l.seq)?.failed) break;
         const asked = Number.isInteger(l.said) ? saidBy.get(l.said) : null;
-        const began = l.autoResume ?? (asked ? `起了（你说：「${clip(String(asked.text).replace(/\s+/g, " ").trim(), 40)}」）` : "起了");
+        const began = l.resolved?.text
+          ? `主对话查明并处理后续跑：${clip(l.resolved.text.replace(/\s+/g, " ").trim(), 120)}`
+          : l.autoResume ?? (asked ? `起了（你说：「${clip(String(asked.text).replace(/\s+/g, " ").trim(), 40)}」）` : "起了");
         // One row for the whole run; its steps are under it. The row says how it stands: the latest step.
         const row = add(l, { kind: "flow", label: `流程 · ${l.flow}`, text: "在跑", kids: [{ ms: Date.parse(l.at), text: began }] });
         flowRows.set(l.runId, row);

@@ -116,7 +116,11 @@ async function main() {
       result = ops.undo(ctx, need(arg, "编号"));
       break;
     case "flow":
-      result = await ops.flow(ctx, need(arg, "编号"), rest[2] ?? "", { saidSeq: flags["said-seq"] ?? "", again: flags.again === true, resume: flags.resume === true, trial: flags.trial === true, chain: flags.chain === true });
+      result = await ops.flow(ctx, need(arg, "编号"), rest[2] ?? "", {
+        saidSeq: flags["said-seq"] ?? "", again: flags.again === true, resume: flags.resume === true,
+        trial: flags.trial === true, chain: flags.chain === true,
+        resolvedFile: Object.hasOwn(flags, "resolved-file") ? flags["resolved-file"] ?? "" : undefined,
+      });
       break;
     case "show":
       result = ops.show(ctx, need(arg, "编号"), { log: flags.log });
