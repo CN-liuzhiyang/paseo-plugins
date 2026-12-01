@@ -17,6 +17,9 @@ import { world } from "./kit";
 const ID = "sync-test";
 const FLOW = "paseo-sync";
 const CHAT = "main-chat";
+const HOUR = 3_600_000;
+const CHOICE = "同步 v0.18.1";
+const CARD = { title: "选同步版本", line: "已检查上游版本", options: [CHOICE, "先不"], recommend: CHOICE, why: "这一版有需要的功能", starts: { flow: FLOW, options: [CHOICE] } };
 const INPUT = { to: "v0.18.1", mode: "live" };
 const POINT = { flow: FLOW, input: INPUT, from: "核对 CI", spends: "maybe" };
 const ERROR = { name: "FlowRetryable:ci:Error", message: "network unavailable" };
@@ -27,7 +30,7 @@ type Run = {
   runId: string;
   failed: string;
   said: number | null;
-  chainAuth?: { said: number; inputPrint: string };
+  chainAuth?: { said?: number; answer?: string; expiresAt: number; inputPrint: string };
   authorizedByRoot?: string;
   autoResume?: string;
   resolved?: { text: string; stopPrint: string };
@@ -94,9 +97,9 @@ function setup() {
   const ctx = () => ({ ...w.ctx, flowNow: new Map() });
   const main = () => ({ ...ctx(), by: "chat", agentId: CHAT, chatFor: ID });
   const hear = (text: string) => ops.hear(w.ctx, ID, text);
-  const cli = (...args: string[]) => {
+  const command = (...args: string[]) => {
     const bin = path.resolve(import.meta.dirname, "../bin/affair.mjs");
-    const result = spawnSync(process.execPath, [bin, "--root", w.root, "--json", "flow", ID, FLOW, ...args], {
+    const result = spawnSync(process.execPath, [bin, "--root", w.root, "--json", ...args], {
       env: { ...process.env, PASEO_AGENT_ID: CHAT }, cwd: w.dir, encoding: "utf8",
     });
     assert.equal(result.stderr, "");
@@ -104,6 +107,9 @@ function setup() {
     assert.equal(result.status, answer.ok ? 0 : 1);
     return answer;
   };
+  const cli = (...args: string[]) => command("flow", ID, FLOW, ...args);
+  const askVersion = (data = CARD) => command("ask", ID, "--file", textFile("card.json", JSON.stringify(data)));
+  const choose = (qid: string, text = CHOICE, button = true) => ops.answer(ctx(), ID, qid, text, "panel", { button });
   const start = async () => {
     const said = await hear("用 paseo-sync 一路跑下去，发布前让我确认");
     return cli("--chain", "--said-seq", String(said.seq));
@@ -135,8 +141,92 @@ function setup() {
   const resolutionFile = textFile("resolved.txt", RESOLUTION);
   const resolved = () => ops.flow(main(), ID, FLOW, { resume: true, chain: true, resolvedFile: resolutionFile });
   const failNextLaunch = () => writeFileSync(refuseFile, "refuse");
-  return { ...w, state, put, lines, cli, start, hear, finish, runs, launches, scan, manual, resolved, resolutionFile, textFile, failNextLaunch, main, ctx };
+  return { ...w, state, put, lines, cli, start, hear, finish, runs, launches, scan, manual, resolved, resolutionFile, textFile, failNextLaunch, main, ctx, askVersion, choose };
 }
+
+test("a version-card button notifies the main chat and starts exactly one chain through the CLI", async () => {
+  const w = setup();
+  const q = w.askVersion();
+  assert.equal(q.ok, true, q.text);
+  assert.match(w.state().asks[0].line, /点「同步 v0\.18\.1」会直接开跑，到发布确认卡前不再找你/);
+  assert.match(w.cli("--chain", "--answer", q.id).text, /没有授权该流程的按钮答复/);
+  assert.match(w.cli("--answer", q.id).text, /只和指定流程名及 --chain/);
+  const clicked = await w.choose(q.id);
+  assert.equal(clicked.ok, true, clicked.text);
+
+  const sent: string[] = [];
+  const paseo = { agents: { ref: () => ({ refresh: async () => ({ agent: { status: "idle" } }), send: async (text: string) => { sent.push(text); } }) } } as unknown as ChatPaseo;
+  const chat = createChats({ ctx: w.ctx(), paseo, state: w.state, write: (_id, entries) => void w.put(entries), view: () => ({ rows: [], asks: [] }), changed() {}, log() {} });
+  await chat.tellDrive(ID);
+  await chat.tellDrive(ID);
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].includes(`affair flow ${ID} ${FLOW} --chain --answer ${q.id}`));
+  await chat.stop();
+
+  w.put([{ kind: "chat.turn", agentId: CHAT }]);
+  const started = w.cli("--chain", "--answer", q.id);
+  assert.equal(started.ok, true, started.text);
+  const root = w.runs()[0];
+  assert.equal(root.chainAuth?.answer, q.id);
+  assert.equal(root.chainAuth?.inputPrint, pointPrint(POINT));
+  assert.equal(root.said, null);
+  w.finish(started.runId);
+  assert.match(w.cli("--chain", "--answer", q.id).text, /这个按钮答复已经起过流程/);
+  await w.scan();
+  const retry = w.runs().at(-1)!;
+  assert.equal(retry.authorizedByRoot, started.runId);
+  w.finish(retry.runId, {}, ["denied"]);
+  await w.scan();
+  assert.match(w.runs().at(-1)!.marks.find((m) => m.key === "chain-stop")!.text, /确认卡被拒绝/);
+  assert.equal(w.launches().length, 2);
+});
+
+test("only a designated button on a version card can authorize the new chain", async () => {
+  const w = setup();
+  const bad = w.askVersion({ ...CARD, starts: { flow: FLOW, options: ["未列在卡上"] } });
+  assert.match(bad.text, /卡片 options/);
+  const unconfigured = w.askVersion({ ...CARD, starts: { flow: "unknown-flow", options: [CHOICE] } });
+  assert.match(unconfigured.text, /这件事能起的流程名/);
+
+  const typed = w.askVersion();
+  await w.choose(typed.id, CHOICE, false);
+  assert.match(w.cli("--chain", "--answer", typed.id).text, /没有授权该流程的按钮答复/);
+
+  const skip = w.askVersion();
+  await w.choose(skip.id, "先不");
+  assert.match(w.cli("--chain", "--answer", skip.id).text, /没有授权该流程的按钮答复/);
+
+  const inferred = w.askVersion();
+  const said = await w.hear(CHOICE);
+  const answer = await ops.answer(w.main(), ID, inferred.id, "", "panel", { saidSeq: said.seq });
+  assert.equal(answer.ok, true, answer.text);
+  assert.match(w.cli("--chain", "--answer", inferred.id).text, /没有授权该流程的按钮答复/);
+  assert.equal(w.runs().length, 0);
+});
+
+test("a pause spoken after the button click blocks the first launch", async () => {
+  const w = setup();
+  const q = w.askVersion();
+  await w.choose(q.id);
+  await w.hear("这次先暂停一下");
+  assert.match(w.cli("--chain", "--answer", q.id).text, /他说过暂停/);
+  assert.equal(w.runs().length, 0);
+});
+
+test("the first launch rejects a stale card after the authorized workspace changes or the deadline passes", async () => {
+  const w = setup();
+  const q = w.askVersion();
+  await w.choose(q.id);
+  w.put([{ kind: "workspace", workspaceId: "different-workspace" }]);
+  assert.match(w.cli("--chain", "--answer", q.id).text, /目标或工作区已变/);
+
+  const later = w.askVersion();
+  await w.choose(later.id);
+  w.advance(8 * HOUR);
+  const result = await ops.flow(w.main(), ID, FLOW, { chain: true, answerId: later.id });
+  assert.match(result.text, /已到时限，请他决定/);
+  assert.equal(w.runs().length, 0);
+});
 
 test("CLI chain authorization survives reload, retries once, hands back, resumes in chat, and ends", async () => {
   const w = setup();
@@ -186,7 +276,7 @@ test("CLI chain authorization survives reload, retries once, hands back, resumes
   await chat.stop();
 });
 
-test("withdrawal, pause, stop and reopen, inactivity, scope, budget, and daily cap block both entry points", async (t) => {
+test("withdrawal, pause, stop and reopen, expiry, scope and budget block both entry points", async (t) => {
   const cases: Array<[string, (w: ReturnType<typeof setup>, first: string) => void | Promise<unknown>, RegExp]> = [
     ["withdrawn", (w) => { w.put([{ kind: "undo", target: w.runs()[0].said }]); }, /撤回/],
     ["spoken pause", (w) => w.hear("我先暂停一下，等我看完"), /他说过暂停/],
@@ -198,12 +288,11 @@ test("withdrawal, pause, stop and reopen, inactivity, scope, budget, and daily c
     }, /事项已暂停/],
     ["closed", (w) => { w.put([{ kind: "status", status: "done" }]); }, /事项已关闭/],
     ["stop and reopen", async (w) => { await ops.stop(w.ctx(), ID); w.put([{ kind: "status", status: "watching" }]); }, /事项已暂停/],
-    ["expired", (w) => w.advance(25 * 60 * 60_000), /24 小时/],
+    ["expired", (w) => w.advance(8 * HOUR), /已到时限，请他决定/],
     ["workspace changed", (w) => { w.put([{ kind: "workspace", workspaceId: "new-workspace" }]); }, /目标或工作区已变/],
     ["target changed", (w, id) => w.finish(id, { resume: { ...POINT, input: { ...INPUT, to: "v0.18.2" } } }), /输入已变/],
     ["mode changed", (w, id) => w.finish(id, { resume: { ...POINT, input: { ...INPUT, mode: "dry" } } }), /输入已变/],
     ["budget", (w) => { w.put([{ kind: "mode", mode: "drive" }, { kind: "budget", usd: 0.10 }]); }, /额度已用完/],
-    ["daily cap", (w) => { w.ctx().policy.flows.perDay = 1; }, /一天的上限/],
   ];
   for (const [name, change, reason] of cases) await t.test(name, async () => {
     const w = setup();
@@ -228,6 +317,7 @@ test("classification requires a known retry signal and keeps the publication gat
   for (const stop of [{ outcome: "failed", error: { name: "UnknownError" } }, { outcome: "stopped", stop: { reason: "FlowNeedsHuman:review review asks for changes" } }, { outcome: "timeout" }, { state: "lost" }]) {
     assert.ok(chainStop({ ...base, ...stop }).refusal, JSON.stringify(stop));
   }
+  assert.match(chainStop({ ...base, error: { name: "FlowRetryable:tag:Error" } }).refusal!, /打 tag 阶段/);
   const wait = (kind: string) => chainStop({ ...base, outcome: "stopped", stop: { reason: `FlowWait:${kind} wait` } });
   assert.ok(wait("CI").fingerprint && wait("release").fingerprint);
   assert.notEqual(wait("CI").fingerprint, wait("release").fingerprint);
@@ -281,7 +371,7 @@ test("blocking reasons reach handoff and main chat without a launch", async (t) 
   });
 });
 
-test("a refused start spends no chain allowance and is retryable; trial and former main chat cannot borrow it", async () => {
+test("a refused automatic start is retryable; trial and former main chat cannot borrow it", async () => {
   const w = setup();
   const first = await w.start();
   w.finish(first.runId);
@@ -289,10 +379,8 @@ test("a refused start spends no chain allowance and is retryable; trial and form
   await w.scan(w.ctx());
   assert.equal(w.runs().length, 1);
   assert.match(w.runs()[0].marks.at(-1)!.text, /没起成/);
-  w.ctx().policy.flows.chainMaxResumes = 1;
   assert.equal((await w.manual()).ok, true);
   w.finish(w.runs().at(-1)!.runId);
-  assert.match((await w.manual()).text, /续跑上限（1 次）/);
   w.put([{ kind: "chat", agentId: "new-chat" }]);
   assert.match((await w.manual()).text, /主对话/);
 
@@ -310,7 +398,7 @@ test("a refused start spends no chain allowance and is retryable; trial and form
   assert.equal(trial.runs().at(-1)!.authorizedByRoot, undefined);
 });
 
-test("a fresh statement can authorize resuming an old run, with default limit 10 and no stale chain", async () => {
+test("a fresh statement can authorize resuming an old run and a later fresh start has no stale chain", async () => {
   const w = setup();
   await w.hear("用 paseo-sync 跑一次");
   const old = w.cli();
@@ -323,23 +411,14 @@ test("a fresh statement can authorize resuming an old run, with default limit 10
   const root = w.runs().at(-1)!;
   assert.equal(root.resumeOf, old.runId);
   assert.equal(root.chainAuth?.said, said.seq);
-  let parent = first.runId;
-  for (let i = 0; i < 10; i++) {
-    w.finish(parent);
-    const next = await w.manual();
-    assert.equal(next.ok, true, next.text);
-    parent = next.runId;
-  }
-  w.finish(parent);
-  assert.match((await w.manual()).text, /续跑上限（10 次）/);
-  assert.equal(w.runs().filter((r) => r.authorizedByRoot === root.runId).length, 10);
+  w.finish(first.runId);
   await w.hear("重来一次");
   const newest = w.cli("--again");
   assert.equal(newest.ok, true, newest.text);
   await w.scan(w.ctx());
   assert.equal(w.runs().at(-1)!.chainAuth, undefined);
   assert.equal(w.runs().at(-1)!.authorizedByRoot, undefined);
-  assert.equal(w.launches().length, 13);
+  assert.equal(w.launches().length, 3);
 });
 
 test("CLI resolution leaves an audit trail and refuses a third resume at the same stop", async () => {
@@ -388,37 +467,29 @@ test("CLI resolution leaves an audit trail and refuses a third resume at the sam
   }
 });
 
-test("three distinct human stops spend the default resolution allowance, including review before publication", async () => {
+test("four distinct human stops can be resolved on the same chain, including review before publication", async () => {
   const w = setup();
   let run = await w.start();
   assert.equal(run.ok, true, run.text);
-  for (const name of ["FlowNeedsHuman", "RepairProtectedFile", "review"]) {
+  for (const name of ["FlowNeedsHuman", "RepairProtectedFile", "review", "RepairBlocked"]) {
     if (name === "review") w.finish(run.runId, { outcome: "stopped", stop: { reason: "FlowNeedsHuman:review update the tests" }, error: null }, [], "review");
     else w.finish(run.runId, { error: { name, message: `different problem: ${name}` } });
     run = await w.resolved();
     assert.equal(run.ok, true, run.text);
   }
-  w.finish(run.runId, { error: BLOCKED });
-  assert.match((await w.resolved()).text, /查明后续跑的上限（3 次）/);
-  assert.equal(w.launches().length, 4);
+  assert.equal(w.launches().length, 5);
 });
 
-test("configured resolution allowance counts only launched resolutions", async () => {
+test("a resolution can be retried if the launcher refused it", async () => {
   const w = setup();
   const first = await w.start();
   w.finish(first.runId, { error: BLOCKED });
-  w.ctx().policy.flows.chainMaxResolvedResumes = -1;
-  assert.ok(policyProblems(w.ctx().policy).some((problem) => problem.key === "flows.chainMaxResolvedResumes"));
-  w.ctx().policy.flows.chainMaxResolvedResumes = 0;
-  assert.match((await w.resolved()).text, /上限（0 次）/);
-  w.ctx().policy.flows.chainMaxResolvedResumes = 1;
   w.failNextLaunch();
   assert.match((await w.resolved()).text, /没接上/);
   assert.equal(w.runs().length, 1);
   const second = await w.resolved();
   assert.equal(second.ok, true, second.text);
-  w.finish(second.runId, { error: { ...BLOCKED, message: "different issue" } });
-  assert.match((await w.resolved()).text, /查明后续跑的上限（1 次）/);
+  assert.equal(w.launches().length, 3);
 });
 
 test("resolved file cannot override chain, budget, scope or end-state checks", async (t) => {
@@ -436,14 +507,11 @@ test("resolved file cannot override chain, budget, scope or end-state checks", a
     { name: "tag after approval", releaseAction: "tag", gate: "allowed", reason: /打 tag 阶段/ },
     { name: "unidentified release step", releaseAction: "unknown", reason: /无法确认发布阶段/ },
     { name: "budget", change: (w) => { w.put([{ kind: "mode", mode: "drive" }, { kind: "budget", usd: 0.10 }]); }, reason: /额度已用完/ },
-    { name: "daily cap", change: (w) => { w.ctx().policy.flows.perDay = 1; }, reason: /一天的上限/ },
-    { name: "total cap", change: (w) => { w.ctx().policy.flows.chainMaxResumes = 0; }, reason: /已到续跑上限（0 次）/ },
     { name: "paused", change: (w) => w.hear("我先暂停一下"), reason: /他说过暂停/ },
     { name: "stopped", change: (w) => w.hear("这次停止"), reason: /他说过暂停/ },
     { name: "ended", change: (w) => w.hear("这次结束"), reason: /他说过暂停/ },
     { name: "closed", change: (w) => { w.put([{ kind: "status", status: "done" }]); }, reason: /事项已关闭/ },
     { name: "withdrawn", change: (w) => { w.put([{ kind: "undo", target: w.runs()[0].said }]); }, reason: /授权原话已撤回/ },
-    { name: "expired chain", change: (w) => w.advance(24 * 60 * 60_000), reason: /24 小时/ },
     { name: "different workspace", change: (w) => { w.put([{ kind: "workspace", workspaceId: "another" }]); }, reason: /目标或工作区已变/ },
     { name: "different target", detail: { resume: { ...POINT, input: { ...INPUT, to: "v0.18.2" } } }, reason: /输入已变/ },
     { name: "different mode", detail: { resume: { ...POINT, input: { ...INPUT, mode: "dry" } } }, reason: /模式或输入已变/ },
@@ -480,15 +548,65 @@ test("only one concurrent resolution launches and a newer run supersedes a stale
   assert.equal(w.launches().length, 2);
 });
 
-test("a recent resume cannot extend the 24-hour window for resolutions", async () => {
+
+test("a recent automatic resume leaves the configured deadline anchored to the button click", async () => {
   const w = setup();
-  const first = await w.start();
+  w.ctx().policy.flows[FLOW].chainHours = 2;
+  const q = w.askVersion();
+  assert.equal(q.ok, true, q.text);
+  await w.choose(q.id);
+  const clicked = w.now();
+  w.advance(HOUR);
+  const first = await ops.flow(w.main(), ID, FLOW, { chain: true, answerId: q.id });
+  assert.equal(first.ok, true, first.text);
+  assert.equal(w.runs()[0].chainAuth?.expiresAt, clicked + 2 * HOUR);
   w.finish(first.runId);
-  w.advance(23 * 60 * 60_000);
-  const second = await w.manual();
-  assert.equal(second.ok, true, second.text);
-  w.finish(second.runId, { error: BLOCKED });
-  w.advance(60 * 60_000);
-  assert.match((await w.resolved()).text, /续跑授权已超过 24 小时/);
+  await w.scan();
+  const retry = w.runs().at(-1)!;
+  assert.notEqual(retry.runId, first.runId);
+  w.advance(HOUR);
+  w.finish(retry.runId, { error: BLOCKED });
+  await w.scan(w.ctx());
+  assert.match(w.runs().at(-1)!.marks.find((m) => m.key === "chain-stop")!.text, /已到时限，请他决定/);
+  assert.match((await w.resolved()).text, /已到时限，请他决定/);
   assert.equal(w.launches().length, 2);
+});
+
+test("chainHours policy requires positive numeric hours", () => {
+  const w = setup();
+  for (const hours of [0, -1, "8", null, Infinity, 2.5]) {
+    w.ctx().policy.flows[FLOW].chainHours = hours;
+    assert.equal(policyProblems(w.ctx().policy).some((p) => p.key === `flows.${FLOW}.chainHours`), hours !== 2.5);
+  }
+});
+
+test("eleven distinct automatic retries can run even with the daily allowance already used", async () => {
+  const w = setup();
+  w.ctx().policy.flows.perDay = 1;
+  const first = await w.start();
+  assert.equal(first.ok, true, first.text);
+  for (let i = 0; i < 11; i++) {
+    const previous = w.runs().at(-1)!;
+    w.finish(previous.runId, { error: { ...ERROR, message: `different failure ${i}` } });
+    await w.scan();
+    const next = w.runs().at(-1)!;
+    assert.notEqual(next.runId, previous.runId);
+    assert.equal(next.authorizedByRoot, first.runId);
+  }
+  const stopped = w.runs().at(-1)!;
+  w.finish(stopped.runId, { error: BLOCKED });
+  const resolved = await w.resolved();
+  assert.equal(resolved.ok, true, resolved.text);
+  w.finish(resolved.runId);
+
+  const said = await w.hear("从头再跑一次");
+  const fresh = () => ops.flow(w.main(), ID, FLOW, { again: true, saidSeq: said.seq });
+  assert.match((await fresh()).text, /今天已经起了 1 次流程，到一天的上限（1 次）/);
+  w.ctx().policy.flows.perDay = 2;
+  const second = await fresh();
+  assert.equal(second.ok, true, second.text);
+  w.finish(second.runId);
+  const later = await w.hear("再从头跑一次");
+  assert.match((await ops.flow(w.main(), ID, FLOW, { again: true, saidSeq: later.seq })).text, /今天已经起了 2 次流程/);
+  assert.equal(w.launches().length, 14);
 });

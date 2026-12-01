@@ -612,9 +612,11 @@ export function createChats(deps: ChatDeps) {
 
   async function tellDrive(id: string): Promise<void> {
     const s = deps.state(id);
-    if (!isOpen(s) || s.held || s.system || modeOf(s, ctx.policy) !== "drive" || !s.chatId) return;
-    const latestReady = s.lines.findLast((l: any) => l.kind === "drive.ready");
+    if (!isOpen(s) || s.held || s.system || !s.chatId) return;
+    const driving = modeOf(s, ctx.policy) === "drive";
+    const latestReady = s.lines.findLast((l: any) => l.kind === "drive.ready" && (driving || l.reason === "flow-answer"));
     const ready = latestReady && !s.lines.some((t: any) => t.kind === "drive.told" && t.key === `ready:${latestReady.seq}`) ? latestReady : null;
+    if (!driving && !ready) return;
     const waiting = s.asks.some((q: any) => q.state === "open");
     const day = localParts(ctx.now(), ctx.policy.tz).date;
     if (waiting && !ready && ctx.now() - Date.parse(s.asks.findLast((q: any) => q.state === "open").at) < 24 * 3_600_000) return;
@@ -641,7 +643,15 @@ export function createChats(deps: ChatDeps) {
     const handle = paseo.agents.ref(s.chatId);
     const seen = (await handle.refresh())?.agent;
     if (!seen || seen.archivedAt || ["running", "initializing"].includes(seen.status)) return;
-    const text = key === dueKey && !ready ? `到点了：${next?.waitingFor || "登记的下次时间"}。先 brief --chat，按进展里写的做，做完 report 登记下一次。` : waiting && !ready ? `提醒他：${s.title}还有问题待答。用一两句话提醒，不重复整张卡；先做不依赖答案的步骤。` : `接着推「${s.title}」：先看 README 的步骤，做下一步；做不了就用 affair ask 请他拍板。${ready?.reason === "answered" ? answeredText(s, ready.question) : ready?.reason === "created" ? "先写步骤和估算，请他批额度。" : ""}`;
+    let text;
+    if (ready?.reason === "flow-answer") text = answeredText(s, ready.question);
+    else if (!ready && key === dueKey) text = `到点了：${next?.waitingFor || "登记的下次时间"}。先 brief --chat，按进展里写的做，做完 report 登记下一次。`;
+    else if (!ready && waiting) text = `提醒他：${s.title}还有问题待答。用一两句话提醒，不重复整张卡；先做不依赖答案的步骤。`;
+    else {
+      text = `接着推「${s.title}」：先看 README 的步骤，做下一步；做不了就用 affair ask 请他拍板。`;
+      if (ready?.reason === "created") text += "先写步骤和估算，请他批额度。";
+      if (ready?.reason === "answered") text += answeredText(s, ready.question);
+    }
     await handle.send(text, { messageId: `affair-chat:${id}:${key}`, activeTurnBehavior: "steer" });
     deps.write(id, [{ kind: "drive.told", key, agentId: s.chatId }]);
   }
@@ -652,7 +662,8 @@ export function createChats(deps: ChatDeps) {
     const q = a && s.asks.find((x: any) => x.id === a.id);
     if (!a?.answer) return "他刚答了问题，先读新的答案。";
     const said = String(a.answer).replace(/\s+/g, " ").trim().slice(0, 300);
-    return `他刚答了${q?.title ? `「${q.title}」` : "问题"}：${said}。先 brief --chat 看全貌再做。`;
+    const start = q?.button && q.starts ? `按选中的版本准备好流程输入后，用 affair flow ${s.id} ${q.starts.flow} --chain --answer ${q.id} 起流程。` : "";
+    return `他刚答了${q?.title ? `「${q.title}」` : "问题"}：${said}。先 brief --chat 看全貌再做。${start}`;
   }
 
   async function stop() {

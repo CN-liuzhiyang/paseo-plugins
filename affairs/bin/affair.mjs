@@ -119,6 +119,7 @@ async function main() {
       result = await ops.flow(ctx, need(arg, "编号"), rest[2] ?? "", {
         saidSeq: flags["said-seq"] ?? "", again: flags.again === true, resume: flags.resume === true,
         trial: flags.trial === true, chain: flags.chain === true,
+        answerId: Object.hasOwn(flags, "answer") ? flags.answer ?? "" : undefined,
         resolvedFile: Object.hasOwn(flags, "resolved-file") ? flags["resolved-file"] ?? "" : undefined,
       });
       break;

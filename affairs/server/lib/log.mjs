@@ -381,12 +381,12 @@ export function fold(lines, policy = { watchKinds: ["gcp"] }) {
       }
       case "asked":
         if (l.for === "breaker") s.breaker = true;
-        s.asks.push({ id: String(l.id), title: String(l.title ?? ""), line: String(l.line ?? ""), options: Array.isArray(l.options) ? l.options.map(String) : [], runs: l.runs ?? {}, proposal: l.proposal ?? null, allowOther: l.allowOther !== false, for: l.for ?? "", recommend: l.recommend ?? "", why: l.why ?? "", push: l.push, at: l.at, seq: l.seq, state: "open", answer: "", answeredAt: null, via: "" });
+        s.asks.push({ id: String(l.id), title: String(l.title ?? ""), line: String(l.line ?? ""), options: Array.isArray(l.options) ? l.options.map(String) : [], runs: l.runs ?? {}, starts: l.starts ?? null, proposal: l.proposal ?? null, allowOther: l.allowOther !== false, for: l.for ?? "", recommend: l.recommend ?? "", why: l.why ?? "", push: l.push, at: l.at, seq: l.seq, state: "open", answer: "", answeredAt: null, via: "" });
         if (String(l.for ?? "").startsWith("down:") && s.watches[l.for.slice(5)]) s.watches[l.for.slice(5)].downAsked = true;
         break;
       case "answered": {
         const q = s.asks.find((a) => a.id === l.id);
-        if (q && q.state === "open") Object.assign(q, { state: "answered", answer: l.answer, answeredAt: l.at, via: l.via ?? "" });
+        if (q && q.state === "open") Object.assign(q, { state: "answered", answer: l.answer, answeredAt: l.ts ?? l.at, answerSeq: l.seq, button: l.button === true, flowScope: l.flowScope, via: l.via ?? "" });
         // "It is fixed": the count of failed reads starts again, so a still-broken read asks once more after its own run of failures.
         if (q && String(q.for).startsWith("down:") && s.watches[q.for.slice(5)]) Object.assign(s.watches[q.for.slice(5)], { failures: 0, downAsked: false });
         s.answers[l.id] = l.answer;

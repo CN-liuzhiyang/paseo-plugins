@@ -8,7 +8,7 @@ import { localParts } from "./time.mjs";
 // Starting a flow for an affair (`affair flow`): which flows policy allows, where the run's files are, whether the last run
 // is over, how the process is started. Nothing here writes the log; the command does, around these.
 //
-// policy.flows is { perDay: 3, "<name>": { kinds: ["<link kind>"], prepare: "<file>.mjs", timeout: "30h", says: "…" } }: a flow is a
+// policy.flows is { perDay: 3, "<name>": { kinds: ["<link kind>"], prepare: "<file>.mjs", timeout: "30h", chainHours: 8, says: "…" } }: a flow is a
 // key whose value is an object. `prepare` is a program that reads the item and prints the flow's whole input (the same
 // contract as a reading tool: stdin {"args": {"ref", "workdir"}}, stdout {"value", "summary"}), so that nobody types a path.
 
@@ -29,6 +29,9 @@ export function flowsOf(policy) {
   return out;
 }
 
+export const chainHoursOf = (policy, name) => policy.flows?.[name]?.chainHours === undefined ? 8 : policy.flows[name].chainHours;
+export const validChainHours = (hours) => typeof hours === "number" && Number.isFinite(hours * 3_600_000) && hours > 0;
+
 export const perDayOf = (policy) => (Number.isInteger(policy.flows?.perDay) && policy.flows.perDay >= 0 ? policy.flows.perDay : 3);
 
 /** What `flows` says is wrong with the policy, as sentences (for doctor and the plugin's start). */
@@ -37,6 +40,7 @@ export function flowProblems(policy) {
   for (const [name, f] of Object.entries(flowsOf(policy))) {
     if (f.kinds.length === 0) out.push({ key: `flows.${name}.kinds`, text: `flows.${name}.kinds 要列出这个流程管哪几种引用（比如 ["gcp"]），不写就一件事也起不了` });
     if (!f.prepare || !existsSync(f.prepare)) out.push({ key: `flows.${name}.prepare`, text: `flows.${name}.prepare 要写成准备输入的脚本的完整路径，文件要在` });
+    if (!validChainHours(chainHoursOf(policy, name))) out.push({ key: `flows.${name}.chainHours`, text: `flows.${name}.chainHours 要写正数（小时）` });
     if (parseDuration(f.timeout) === null) out.push({ key: `flows.${name}.timeout`, text: `flows.${name}.timeout 要写成 90m、30h 这样` });
   }
   return out;

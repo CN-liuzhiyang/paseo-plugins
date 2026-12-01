@@ -73,9 +73,9 @@ export function Panel({ theme, workspaceId, navigation }: PluginWorkspacePanelPr
         }} /></> : null}
         {flowReply ? <Words style={muted}>{flowReply}</Words> : null}
         {panel.asks.map((a) => {
-          const send = (text: string) => void answer({ affairId: panel.id, askId: a.id, text }).then((r) => { if (!r.ok) setFlowReply(r.text); return load({ workspaceId }).then((r) => setPanel(r.panel)); });
+          const send = (text: string, button = false) => void answer({ affairId: panel.id, askId: a.id, text, button }).then((r) => { if (!r.ok) setFlowReply(r.text); return load({ workspaceId }).then((r) => setPanel(r.panel)); });
           return <QuestionCard key={a.id} c={c} title={a.title} line={a.line} footer={<><OtherAnswer c={c} testID={`panel-ask-other-${a.id}`} onSend={send} /><DismissAsk c={c} testID={`panel-ask-dismiss-${a.id}`} onClose={() => void dismiss({ affairId: panel.id, askId: a.id }).then((r) => { if (!r.ok) setFlowReply(r.text); return load({ workspaceId }).then((r) => setPanel(r.panel)); })} /></>}>
-            {a.options.map((o, i) => <ChoiceButton key={o} testID={`panel-ask-${o}`} text={o} primary={i === 0} c={c} onPress={() => send(o)} />)}
+            {a.options.map((o, i) => <ChoiceButton key={o} testID={`panel-ask-${o}`} text={o} primary={i === 0} c={c} onPress={() => send(o, true)} />)}
           </QuestionCard>;
         })}
       </View> : null}

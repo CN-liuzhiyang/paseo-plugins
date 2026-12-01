@@ -36,7 +36,7 @@ export const fileRpc = defineRpc({
 
 export const answerRpc = defineRpc({
   name: "affairs.answer",
-  input: z.object({ affairId: z.string(), askId: z.string(), text: z.string() }),
+  input: z.object({ affairId: z.string(), askId: z.string(), text: z.string(), button: z.boolean().optional() }),
   output: z.object({ ok: z.boolean(), text: z.string() }),
 });
 

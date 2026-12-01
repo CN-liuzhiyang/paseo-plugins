@@ -2,7 +2,6 @@ import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { flowProblems } from "./flows.mjs";
-import { DEFAULT_CHAIN_RESUMES, DEFAULT_CHAIN_RESOLVED_RESUMES, chainResumesOf, chainResolvedResumesOf } from "./flow-chain.mjs";
 import { linkProblems } from "./links.mjs";
 
 // The thresholds live in policy.json under the affairs root, so tuning them is a file edit, not a code change.
@@ -75,8 +74,8 @@ export const DEFAULT_POLICY = {
     // At most this many reads in one pass of the loop; the rest wait for the next minute.
     perPass: 10,
   },
-  // Flows the chat may start for an affair (`affair flow`): { perDay: 3, "<name>": { kinds, prepare, timeout, says } }; see lib/flows.mjs.
-  flows: { perDay: 3, chainMaxResumes: DEFAULT_CHAIN_RESUMES, chainMaxResolvedResumes: DEFAULT_CHAIN_RESOLVED_RESUMES },
+  // Flows the chat may start for an affair (`affair flow`): { perDay: 3, "<name>": { kinds, prepare, timeout, chainHours, says } }; see lib/flows.mjs.
+  flows: { perDay: 3 },
   role: "glance",
   // The chat session of an affair. He says when it is replaced (`affair renew`); long and cold, a line suggests it. The rules
   // below for replacing it on its own (cold and long, very long, left over the night) only run when maxPerDay is above 0:
@@ -125,10 +124,6 @@ export function policyProblems(policy) {
   need("handbooksDir", Boolean(policy.handbooksDir) && existsSync(policy.handbooksDir), "handbooksDir 要写成私有手册目录，目录要在");
   out.push(...linkProblems(policy));
   out.push(...flowProblems(policy));
-  const maxResumes = chainResumesOf(policy);
-  need("flows.chainMaxResumes", Number.isInteger(maxResumes) && maxResumes >= 0, "flows.chainMaxResumes 要写非负整数，0 表示关闭链内续跑");
-  const maxResolved = chainResolvedResumesOf(policy);
-  need("flows.chainMaxResolvedResumes", Number.isInteger(maxResolved) && maxResolved >= 0, "flows.chainMaxResolvedResumes 要写非负整数，0 表示停用 --resolved-file 续跑");
   need("roles", Object.values(policy.roles ?? {}).every((r) => typeof r?.provider === "string" && r.provider), "roles 里每一档要写 provider");
   return out;
 }

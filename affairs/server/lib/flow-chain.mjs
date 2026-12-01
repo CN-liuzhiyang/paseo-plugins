@@ -4,13 +4,20 @@ import os from "node:os";
 import path from "node:path";
 import { isOpen } from "./log.mjs";
 import { primaryLink } from "./links.mjs";
-import { canResume } from "./flows.mjs";
+import { canResume, chainHoursOf, validChainHours } from "./flows.mjs";
 
-const DAY = 24 * 60 * 60_000;
-export const DEFAULT_CHAIN_RESUMES = 10;
-export const chainResumesOf = (policy) => policy.flows?.chainMaxResumes === undefined ? DEFAULT_CHAIN_RESUMES : policy.flows.chainMaxResumes;
-export const DEFAULT_CHAIN_RESOLVED_RESUMES = 3;
-export const chainResolvedResumesOf = (policy) => policy.flows?.chainMaxResolvedResumes === undefined ? DEFAULT_CHAIN_RESOLVED_RESUMES : policy.flows.chainMaxResolvedResumes;
+export const CHAIN_EXPIRED = "这次续跑授权已到时限，请他决定是否继续。";
+
+export function chainDeadline(policy, flow, at) {
+  const hours = chainHoursOf(policy, flow);
+  return validChainHours(hours) ? Date.parse(at) + hours * 3_600_000 : NaN;
+}
+
+export function chainAnswer(s, id, flow) {
+  return s.asks.find((q) => q.id === id && q.state === "answered" && q.button && q.starts?.flow === flow && q.starts.options.includes(q.answer));
+}
+
+export const chainSourceSeq = (auth) => auth.answerSeq ?? auth.said;
 
 // Same wire fingerprint as orchestration/runtime/resume-point.mjs. The installed plugin need not sit beside that runtime.
 function canonical(value) {
@@ -23,8 +30,11 @@ function canonical(value) {
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 export const inputPrint = (flow, input) => hash(canonical({ flow, input })).slice(0, 16);
 
-export function chainAuthorization(s, said, print) {
-  return { said, inputPrint: print, link: primaryLink(s), workspaceId: s.workspaceId, workdir: s.workdir };
+export const chainScope = (s) => ({ link: primaryLink(s), workspaceId: s.workspaceId, workdir: s.workdir });
+export const chainScopeMatches = (s, scope) => Boolean(scope) && scope.link === primaryLink(s) && scope.workspaceId === s.workspaceId && scope.workdir === s.workdir;
+
+export function chainAuthorization(s, source, print, expiresAt) {
+  return { ...source, expiresAt, inputPrint: print, ...chainScope(s) };
 }
 
 // Common standalone stop instructions. The pause/stop commands also record a durable stop for other phrasings.
@@ -79,12 +89,12 @@ export function chainStop(st, resolved = false) {
   const review = st?.outcome === "stopped" && REVIEW.test(st.stop?.reason ?? "");
   const human = HUMAN.get(st?.error?.name) ?? (review ? "独立复核要求修改，请先查看复核报告。" : "");
   const tag = st?.phase?.id === "tag" || RETRYABLE.exec(st?.error?.name ?? "")?.[1] === "tag";
-  if (!resolved && human) return { refusal: `${human}${canResume(st) && st.outcome !== "timeout" && !tag ? "查明并处理后用 --resume --chain --resolved-file F 续跑，或请他说一句。" : ""}` };
+  if (tag) return { refusal: "打 tag 阶段停了，请等他决定下一步。" };
+  if (!resolved && human) return { refusal: `${human}${canResume(st) && st.outcome !== "timeout" ? "查明并处理后用 --resume --chain --resolved-file F 续跑，或请他说一句。" : ""}` };
   if (st?.outcome === "done") return { refusal: "流程已完成，这次授权已经结束。" };
   if (st?.outcome === "timeout") return { refusal: "流程超时，之前的步骤可能还在运行，请先确认已停下。" };
   if (!canResume(st)) return { refusal: "没有明确的续跑位置，请由负责人先核实流程状态。" };
   if (resolved) {
-    if (tag) return { refusal: "打 tag 阶段停了，请等他决定下一步。" };
     if (!human) return { refusal: "--resolved-file 只用于需要人工处理的停点。" };
     const kind = review ? "FlowNeedsHuman:review" : st.error.name;
     const message = review ? st.stop.reason : st.error.message;
@@ -124,34 +134,33 @@ export function checkChain(ctx, s, f, st, automatic, resolved = false) {
   const { chainAuth } = root;
   if (s.flows.findLast((x) => !x.failed)?.runId !== f.runId) return { superseded: true, fail: "已有更新的运行，请看最新一次。" };
   if (f.outcome === "done" || st?.outcome === "done") return { fail: "流程已完成，这次授权已经结束。" };
-  if (ctx.now() - Date.parse(f.at) >= DAY) return { fail: "这条流程已超过 24 小时没有续跑，请等他重新授权。" };
-  if (resolved && ctx.now() - Date.parse(root.at) >= DAY) return { fail: "这次续跑授权已超过 24 小时，请等他重新授权。" };
-  if (!s.said.some((m) => m.seq === chainAuth.said && m.by === "user" && m.via !== "chat-agent" && !m.undone)) return { fail: "授权原话已撤回，请等他说一句新的。" };
-  const cancelled = chainCancellation(s, chainAuth.said);
+  const sourceSeq = chainSourceSeq(chainAuth);
+  if (chainAuth.answer) {
+    if (chainAnswer(s, chainAuth.answer, root.flow)?.answerSeq !== sourceSeq) return { fail: "找不到原来的版本卡按钮答复，请他重新授权。" };
+  } else if (!s.said.some((m) => m.seq === sourceSeq && m.by === "user" && m.via !== "chat-agent" && !m.undone)) {
+    return { fail: "授权原话已撤回，请等他说一句新的。" };
+  }
+  const source = s.lines.find((l) => l.seq === sourceSeq);
+  const expiresAt = chainAuth.expiresAt ?? chainDeadline(ctx.policy, root.flow, source?.ts ?? source?.at ?? root.at);
+  if (!Number.isFinite(expiresAt) || ctx.now() >= expiresAt) return { fail: CHAIN_EXPIRED };
+  const cancelled = chainCancellation(s, sourceSeq);
   if (cancelled) return { fail: cancelled };
-  if (chainAuth.link !== primaryLink(s) || chainAuth.workspaceId !== s.workspaceId || chainAuth.workdir !== s.workdir) return { fail: "事项的目标或工作区已变，请等他重新授权。" };
+  if (!chainScopeMatches(s, chainAuth)) return { fail: "事项的目标或工作区已变，请等他重新授权。" };
   const stop = chainStop(st, resolved);
   if (stop.refusal) return { fail: stop.refusal };
   if (st.flow !== root.flow || st.resume.flow !== root.flow || st.resume.print !== chainAuth.inputPrint) return { fail: "流程、目标、模式或输入已变，请等他重新授权。" };
-  const max = chainResumesOf(ctx.policy);
-  const resumed = s.flows.filter((x) => !x.failed && x.authorizedByRoot === root.runId);
-  const count = resumed.length;
-  if (!Number.isInteger(max) || max < 0 || count >= max) return { fail: `这条流程已到续跑上限（${Number.isInteger(max) && max >= 0 ? max : 0} 次），请等他决定下一步。` };
   if (resolved) {
     const refusal = publishingRefusal(f, st);
     if (refusal) return { fail: refusal };
-    const prior = resumed.find((x) => x.runId === f.resumeOf);
+    const prior = s.flows.find((x) => x.runId === f.resumeOf && !x.failed && x.authorizedByRoot === root.runId);
     if (f.resolved?.stopPrint === stop.fingerprint && prior?.resolved?.stopPrint === stop.fingerprint) {
       return { fail: "同一处重复停，主对话的处理没解决问题，请他看。" };
     }
-    const cap = chainResolvedResumesOf(ctx.policy);
-    const used = resumed.filter((x) => x.resolved).length;
-    if (!Number.isInteger(cap) || cap < 0 || used >= cap) return { fail: `这条流程已到主对话查明后续跑的上限（${Number.isInteger(cap) && cap >= 0 ? cap : 0} 次），请等他决定下一步。` };
   }
   if (automatic && f.resumeOf && s.flows.find((x) => x.runId === f.resumeOf)?.chainStopPrint === stop.fingerprint) {
     return { fail: `同一处连续停了两次（${stop.reason}）。请主对话先查原因，修好后用 --resume --chain 接着跑。` };
   }
-  return { root, count: count + 1, reason: stop.reason, stopPrint: stop.fingerprint };
+  return { root, reason: stop.reason, stopPrint: stop.fingerprint };
 }
 
 /** Affairs starts runs on the local daemon. Give the child a config with no steward so only affairs handles its end. */

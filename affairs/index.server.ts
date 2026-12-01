@@ -43,9 +43,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(listRpc, () => ({ items: engine?.affairs() ?? [] }));
   server.handle(panelRpc, ({ workspaceId }) => ({ panel: (engine?.panel(workspaceId) ?? null) as PanelData | null }));
   server.handle(fileRpc, ({ workspaceId, name }) => engine?.file(workspaceId, name) ?? { ok: false, kind: "other" as const, mime: "", size: 0, truncated: false, path: "" });
-  server.handle(answerRpc, async ({ affairId, askId, text }) => {
+  server.handle(answerRpc, async ({ affairId, askId, text, button }) => {
     if (!engine) return { ok: false, text: "事项还没准备好" };
-    return engine.answered(affairId, askId, text);
+    return engine.answered(affairId, askId, text, button);
   });
   server.handle(dismissRpc, async ({ affairId, askId }) => {
     if (!engine) return { ok: false, text: "事项还没准备好" };

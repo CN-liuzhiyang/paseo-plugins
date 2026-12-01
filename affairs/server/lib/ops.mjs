@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { askFields, buildFacts, checkReport, earliestOf, mentionsDay, plainText, secretIn, skeletonOf, textProblem, verifyEvidence } from "./check.mjs";
 import { dayStart, flowLook, mayLook, tripped } from "./limits.mjs";
 import { canResume, resumeRefusal, eventsFile, flowsOf, labelOf, endedAfterNow, liveOf, logDirOf, lostLike, marksOf, readGateCarrier, sentenceOf, orchCommand, orchLogDir, outcomeText, parseDuration, perDayOf, prepareInput, readStatus, runEnv, startRun } from "./flows.mjs";
-import { chainAuthorization, chainCancellation, chainRoot, chainStop, checkChain, inputPrint, withoutRuntimeSteward } from "./flow-chain.mjs";
+import { CHAIN_EXPIRED, chainAnswer, chainAuthorization, chainCancellation, chainDeadline, chainRoot, chainScope, chainScopeMatches, chainSourceSeq, chainStop, checkChain, inputPrint, withoutRuntimeSteward } from "./flow-chain.mjs";
 import { append, fold, ID, isOpen, listIds, load as loadState, read } from "./log.mjs";
 import { policyProblems } from "./policy.mjs";
 import { json, makeRun, whyOf } from "./paseo.mjs";
@@ -214,9 +214,23 @@ export async function ask(ctx, ref, data) {
   if (secret) return secret;
   // A budget card is granted by his click on an option carrying the amount, as surely as by his typed words.
   if (data.budget === true && !data.options.some((o) => AMOUNT.test(o))) return fail("额度卡至少要有一个写明金额的选项，例如「批准，额度 $3」。");
-  const qid = `${s.id}-${s.asks.length + 1}`;
-  write(ctx, s.id, [{ kind: "asked", id: qid, ...askFields(data), ...(data.budget === true ? { for: "budget:ask" } : {}), line: `${data.line}\n推荐：${data.recommend}。${data.why}`, recommend: data.recommend, why: data.why, push: data.push === true }]);
-  return { ok: true, id: qid, text: "已请他拍板；先做不依赖答案的步骤。" };
+  let starts;
+  if (data.starts !== undefined) {
+    const spec = data.starts;
+    if (!spec || typeof spec.flow !== "string" || !Array.isArray(spec.options) || !spec.options.length || spec.options.some((o) => !data.options.includes(o))) return fail("starts 要写流程名 flow，以及卡片 options 中会起流程的选项。");
+    const flow = flowsOf(ctx.policy)[spec.flow];
+    const link = parseLink(primaryLink(s));
+    if (!link || !flow?.kinds?.includes(link.kind)) return fail("starts.flow 要写这件事能起的流程名。");
+    starts = { flow: spec.flow, options: spec.options };
+  }
+  const authorization = starts ? `\n点${starts.options.map((o) => `「${o}」`).join("、")}会直接开跑，到发布确认卡前不再找你。` : "";
+  const [asked] = write(ctx, s.id, (lines) => [{
+    kind: "asked", id: `${s.id}-${lines.filter((l) => l.kind === "asked").length + 1}`,
+    ...askFields(data), ...(starts ? { starts } : {}), ...(data.budget === true ? { for: "budget:ask" } : {}),
+    line: `${data.line}\n推荐：${data.recommend}。${data.why}${authorization}`,
+    recommend: data.recommend, why: data.why, push: data.push === true,
+  }]);
+  return { ok: true, id: asked.id, text: "已请他拍板；先做不依赖答案的步骤。" };
 }
 
 export function currentSaid(s) {
@@ -662,7 +676,7 @@ export async function note(ctx, ref, input) {
 }
 
 /** @returns {Promise<Result>} */
-export async function answer(ctx, ref, qid, text, via = "chat", { saidSeq = /** @type {string | number} */ ("") } = {}) {
+export async function answer(ctx, ref, qid, text, via = "chat", { saidSeq = /** @type {string | number} */ (""), button = false } = {}) {
   if (byLook(ctx)) return lookRefused("替他回答问题");
   // The chat session never gives the answer in words of its own: what answers a question is the person's own press of a
   // button (the plugin does that) or a line of his that the plugin recorded after the question came (--said-seq).
@@ -688,7 +702,21 @@ export async function answer(ctx, ref, qid, text, via = "chat", { saidSeq = /** 
     if (!from) return fail(`--said-seq ${saidSeq} 不是他在问题出现以后说的话：要指向记录里他说过的一行（brief 的经过里有编号），不能是你自己记的，也不能是问题之前的。`);
     text = from.text;
   }
-  write(ctx, s.id, [{ kind: "answered", id: qid, answer: text, via }]);
+  const authorizesFlow = button && via === "panel" && !byChat(ctx) && q.starts?.options.includes(text);
+  const [saved] = write(ctx, s.id, (lines) => {
+    const fresh = fold(lines, ctx.policy);
+    if (fresh.asks.find((a) => a.id === qid)?.state !== "open") return [];
+    const entry = { kind: "answered", id: qid, answer: text, via };
+    if (!authorizesFlow) return [entry];
+    return [
+      { ...entry, button: true, ts: new Date(ctx.now()).toISOString(), flowScope: chainScope(fresh) },
+      { kind: "drive.ready", reason: "flow-answer", question: qid },
+    ];
+  });
+  if (!saved) {
+    const latest = state(ctx, s.id).asks.find((a) => a.id === qid);
+    return { ok: true, text: latest?.state === "dismissed" ? say.dismissedAlready() : say.answeredAlready(latest?.answer || "收起了") };
+  }
   if (q.for.startsWith("budget:") && q.options.includes(text.trim())) {
     const amount = AMOUNT.exec(text);
     if (amount) write(ctx, s.id, [{ kind: "budget", usd: Number(amount[1]), until: s.budget?.until || "", answer: qid }]);
@@ -696,7 +724,7 @@ export async function answer(ctx, ref, qid, text, via = "chat", { saidSeq = /** 
   }
   // The nudge is for his button press: the chat does not know it happened. When the chat answers from a line of his that it
   // already read this turn, a nudge would only hand his words back to it as a new message and start a turn with nothing to do.
-  if (modeOf(s, ctx.policy) === "drive" && !byChat(ctx)) write(ctx, s.id, [{ kind: "drive.ready", reason: "answered", question: qid }]);
+  if (!authorizesFlow && modeOf(s, ctx.policy) === "drive" && !byChat(ctx)) write(ctx, s.id, [{ kind: "drive.ready", reason: "answered", question: qid }]);
   if (q.runs?.[text.trim()]) return flow(ctx, s.id, q.runs[text.trim()], { saidSeq: byChat(ctx) ? saidSeq : "" });
   if (/^不用盯了$/.test(text.trim())) return stop(ctx, s.id, { evidence: text });
   if (q.for === "breaker" && text.trim() === "接着看") {
@@ -713,6 +741,7 @@ export async function answer(ctx, ref, qid, text, via = "chat", { saidSeq = /** 
     return { ok: true, text: say.paused(s.title, speak(at, ctx.now(), ctx.policy.tz)) };
   }
   if (modeOf(s, ctx.policy) === "drive") return { ok: true, text: "收到，接着推。" };
+  if (authorizesFlow) return { ok: true, text: "收到，接着跑流程。" };
   const look = await ringNow(ctx, s, `answered:${qid}`);
   return { ok: true, text: look.text || `收到。` };
 }
@@ -931,7 +960,7 @@ async function finishFlow(ctx, id, runId, beforeAuto) {
   }
   if (s.flows.findLast((x) => !x.failed)?.runId !== runId || f.marks.some((m) => m.key === "chain-stop")) return false;
   const refused = s.flows.findLast((x) => x.resumeOf === runId && x.autoResume && x.failed);
-  const asked = s.lines.find((l) => l.seq === root.chainAuth.said);
+  const asked = s.lines.find((l) => l.seq === chainSourceSeq(root.chainAuth));
   let result;
   if (refused) result = fail(`自动续跑没起成：${refused.failed}。请主对话核对后用 --resume --chain 再试。`);
   else if (!await beforeAuto(asked?.ts || asked?.at || root.at)) result = fail("没能核对主对话里是否有新的暂停或停止指令，请由主对话先核实。");
@@ -994,17 +1023,17 @@ function reserveChain(ctx, id, decide) {
 
 /**
  * Everything that stands between a request and a run, read from the affair as it is now: it is still on, the request is his
- * (a chat needs the latest thing he said, and one thing he said starts one run), nothing of this affair is going, a run of the
- * same flow needs --again, and the day's count is not used up. Asked before the input is made, and again under the lock after.
+ * (a chat needs a fresh instruction, a version-card answer, or a valid chain), nothing of this affair is going, and a new
+ * run fits the daily limit. Asked before the input is made, and again under the lock after.
  * @returns {Promise<{ fail: string } | { said: number | null, same: any[], lastSame: any, lastOutcome: string }>}
  */
-async function flowAllowed(ctx, s, name, { saidSeq, again, orch, logDir }, authorizedByChain = false) {
+async function flowAllowed(ctx, s, name, { saidSeq, again, orch, logDir, answerId = "" }, authorizedByChain = false) {
   const blocked = budgetGate(ctx, s);
   if (blocked) return { fail: blocked };
   if (!isOpen(s) || s.system) return { fail: `「${s.title}」已经${s.status === "done" ? "办完" : "不盯"}了，不起流程。` };
   if (!s.workspaceId || !s.workdir) return { fail: `「${s.title}」的工作区或工作目录不在了，先找回来再起。` };
   let said = null;
-  if (byChat(ctx) && !authorizedByChain) {
+  if (byChat(ctx) && !authorizedByChain && !answerId) {
     if (saidSeq === "") saidSeq = currentSaid(s)?.seq ?? "";
     if (saidSeq === "") return { fail: "要指给他说的那一行：--said-seq <编号>（brief 的经过里有）。他没点名要跑就别起，直接问他。" };
     said = Number(saidSeq);
@@ -1030,24 +1059,27 @@ async function flowAllowed(ctx, s, name, { saidSeq, again, orch, logDir }, autho
   const lastSame = same[same.length - 1];
   const lastOutcome = lastSame ? outcomeText(states.get(lastSame.runId).outcome) || "没起来" : "";
   if (lastSame && !again) return { fail: `这件事 ${stamp(lastSame.at, now, tz)} 跑过一次 ${name}（${lastOutcome}）。要再跑一次，加 --again。` };
-  const since = dayStart(now, tz, ctx.policy.limits.dayStartHour);
-  const today = listIds(ctx.root).reduce((n, id) => n + state(ctx, id).flows.filter((x) => !x.failed && Date.parse(x.at) >= since).length, 0);
-  if (today >= perDayOf(ctx.policy)) return { fail: `今天已经起了 ${today} 次流程，到一天的上限（${perDayOf(ctx.policy)} 次）了。` };
+  if (!authorizedByChain) {
+    const since = dayStart(now, tz, ctx.policy.limits.dayStartHour);
+    const today = listIds(ctx.root).reduce((n, id) => n + state(ctx, id).flows.filter((x) => !x.failed && !x.authorizedByRoot && Date.parse(x.at) >= since).length, 0);
+    if (today >= perDayOf(ctx.policy)) return { fail: `今天已经起了 ${today} 次流程，到一天的上限（${perDayOf(ctx.policy)} 次）了。` };
+  }
   return { said, same, lastSame, lastOutcome };
 }
 
 /**
  * `affair flow <编号> [<流程>]`: starts one of the flows policy allows for this kind of affair, in the affair's own workspace, so
- * that what it asks him (an approval) is asked where he is. From the person's side only: a chat session needs the latest thing
- * he said (--said-seq) and one thing he said starts one run; a look cannot start one (it may only ask him). Without a flow name:
+ * that what it asks him (an approval) is asked where he is. The main chat can use his instruction (--said-seq) or his version-card
+ * answer (--answer) once; a look cannot start a flow. Without a flow name:
  * which ones can be started. The run is the runtime's, in a process of its own that outlives this command; it is told nothing of
  * the session that asked (orchestration/CONVENTIONS.md), and what it needs is made by the flow's prepare program, not typed by
  * whoever asks. Making the input takes a while, so what was checked before is checked again, under one lock for all affairs,
  * and only then is the run written down and started; one that could not be started is taken back (`flow.fail`).
  * @returns {Promise<Result>}
  */
-export async function flow(ctx, ref, name = "", { saidSeq = /** @type {string | number} */ (""), again = false, resume = false, trial = false, chain = false, resolvedFile = /** @type {string | undefined} */ (undefined) } = {}) {
+export async function flow(ctx, ref, name = "", { saidSeq = /** @type {string | number} */ (""), again = false, resume = false, trial = false, chain = false, resolvedFile = /** @type {string | undefined} */ (undefined), answerId = /** @type {string | undefined} */ (undefined) } = {}) {
   if (byLook(ctx)) return lookRefused("起流程");
+  if (answerId !== undefined && (!answerId || !name || !chain || resume || trial || saidSeq !== "")) return fail("--answer 要带问题编号，只和指定流程名及 --chain 一起新起流程。");
   if (trial && resume) return fail("试跑只在新起流程时选；接着跑会沿用原来的模式，别同时加 --trial 和 --resume。");
   if (trial && !name) return fail("试跑要写流程名；先不加 --trial 查看能起哪些流程。");
   if (trial && chain) return fail("试跑不能带续跑授权，请去掉 --chain。");
@@ -1071,7 +1103,12 @@ export async function flow(ctx, ref, name = "", { saidSeq = /** @type {string | 
   const orch = orchCommand(ctx.policy, BIN);
   if (!orch || !existsSync(orch)) return fail("找不到编排运行时（orchestration/runtime/orch.mjs）：配置里 flows.orch 要指到它。");
 
-  const first = await flowAllowed(ctx, s, name, { saidSeq, again, orch, logDir });
+  if (answerId) {
+    const authorization = newChainSource(ctx, s, name, { answerId });
+    if ("fail" in authorization) return fail(authorization.fail);
+    again = true;
+  }
+  const first = await flowAllowed(ctx, s, name, { saidSeq, again, orch, logDir, answerId });
   if ("fail" in first) return fail(first.fail);
   // Paseo has just been started: the card provider is not up yet, and the runtime would turn the run away on the spot.
   const notReady = await gateNotReady(ctx);
@@ -1097,7 +1134,7 @@ export async function flow(ctx, ref, name = "", { saidSeq = /** @type {string | 
   // second request (of this affair or any other) sees it before it decides.
   const reserved = await withFlowLock(ctx.root, async () => {
     const now = state(ctx, s.id);
-    const again2 = await flowAllowed(ctx, now, name, { saidSeq: first.said ?? saidSeq, again, orch, logDir });
+    const again2 = await flowAllowed(ctx, now, name, { saidSeq: first.said ?? saidSeq, again, orch, logDir, answerId });
     if ("fail" in again2) return again2;
     const entry = { kind: "flow", flow: name, runId, events: eventsFile(logDir, runId), timeoutMs: parseDuration(f.timeout) ?? 0, by: ctx.by, ...(again2.said !== null ? { said: again2.said } : {}), ...(again ? { again: true } : {}), ...(trial ? { trial: true } : {}) };
     if (!chain) {
@@ -1105,11 +1142,11 @@ export async function flow(ctx, ref, name = "", { saidSeq = /** @type {string | 
       return { ...again2, started: null };
     }
     const reservation = reserveChain(ctx, s.id, (fresh) => {
-      const refusal = newChainRefusal(ctx, fresh, again2.said, s);
-      if (refusal) return { fail: refusal };
+      const authorization = newChainSource(ctx, fresh, name, { said: again2.said, answerId, before: s });
+      if ("fail" in authorization) return authorization;
       const blocked = budgetGate(ctx, fresh);
       if (blocked) return { fail: blocked };
-      const chainAuth = chainAuthorization(fresh, again2.said, inputPrint(name, input));
+      const chainAuth = chainAuthorization(fresh, authorization.source, inputPrint(name, input), authorization.expiresAt);
       try { return { entry: { ...entry, chainAuth }, env: flowEnv(ctx, s.id, logDir, runId) }; }
       catch (error) { return { fail: `准备续跑授权的本地运行配置时出错：${error.message}` }; }
     });
@@ -1133,13 +1170,31 @@ export async function flow(ctx, ref, name = "", { saidSeq = /** @type {string | 
 
 const chainMain = (ctx, s) => byChat(ctx) && ctx.chatFor === s.id && Boolean(s.chatId) && s.chatId === (ctx.agentId || process.env.PASEO_AGENT_ID);
 
-function newChainRefusal(ctx, s, said, before) {
-  if (!chainMain(ctx, s)) return "只有这件事的主对话能引用他的原话授权一路续跑。";
-  const asked = hisSaid(s, said);
-  const lastTurn = s.lines.findLast((l) => l.kind === "chat.turn" && l.agentId === s.chatId);
-  if (!asked || lastTurn?.seq > said || Date.parse(s.chatTurn?.at) > Date.parse(asked.at)) return "原话已撤回或属于上一轮，请等他再明确授权。";
-  if (primaryLink(s) !== primaryLink(before) || s.workspaceId !== before.workspaceId || s.workdir !== before.workdir) return "事项的目标或工作区已变，请等他重新授权。";
-  return chainCancellation(s, said);
+/** @param {{ said?: number | null, answerId?: string, before?: any }} evidence */
+function newChainSource(ctx, s, flow, { said, answerId, before } = {}) {
+  if (!chainMain(ctx, s)) return { fail: "只有这件事的主对话能使用续跑授权。" };
+  let source;
+  let at;
+  if (answerId) {
+    const q = chainAnswer(s, answerId, flow);
+    if (!q) return { fail: "这个问题没有授权该流程的按钮答复，请核对版本卡。" };
+    if (s.flows.some((x) => !x.failed && x.chainAuth?.answer === answerId)) return { fail: "这个按钮答复已经起过流程，请他重新授权。" };
+    if (!chainScopeMatches(s, q.flowScope)) return { fail: "事项的目标或工作区已变，请等他重新授权。" };
+    source = { answer: answerId, answerSeq: q.answerSeq };
+    at = q.answeredAt;
+  } else {
+    const asked = hisSaid(s, said);
+    const lastTurn = s.lines.findLast((l) => l.kind === "chat.turn" && l.agentId === s.chatId);
+    if (!asked || lastTurn?.seq > said || Date.parse(s.chatTurn?.at) > Date.parse(asked.at)) return { fail: "原话已撤回或属于上一轮，请等他再明确授权。" };
+    source = { said };
+    at = s.lines.find((l) => l.seq === said)?.ts ?? asked.at;
+  }
+  if (before && !chainScopeMatches(s, chainScope(before))) return { fail: "事项的目标或工作区已变，请等他重新授权。" };
+  const cancelled = chainCancellation(s, chainSourceSeq(source));
+  if (cancelled) return { fail: cancelled };
+  const expiresAt = chainDeadline(ctx.policy, flow, at);
+  if (!Number.isFinite(expiresAt) || ctx.now() >= expiresAt) return { fail: CHAIN_EXPIRED };
+  return { source, expiresAt };
 }
 
 function flowEnv(ctx, id, logDir, runId = "") {
@@ -1240,13 +1295,13 @@ async function continueFlow(ctx, ref, { runId = "", expect = "", saidSeq = /** @
         if ("fail" in check) return check;
         metadata = {
           authorizedByRoot: check.root.runId,
-          ...(automatic ? { autoResume: `自动续跑第 ${check.count} 次：上次停在「${check.reason}」` } : {}),
+          ...(automatic ? { autoResume: `自动续跑：上次停在「${check.reason}」` } : {}),
           ...(resolution ? { resolved: { text: resolution.text, stopPrint: check.stopPrint } } : {}),
         };
       } else {
-        const refusal = newChainRefusal(ctx, fresh, allowed.said, s);
-        if (refusal) return { fail: refusal };
-        metadata = { chainAuth: chainAuthorization(fresh, allowed.said, point.resume.print) };
+        const authorization = newChainSource(ctx, fresh, point.resume.flow, { said: allowed.said, before: s });
+        if ("fail" in authorization) return authorization;
+        metadata = { chainAuth: chainAuthorization(fresh, authorization.source, point.resume.print, authorization.expiresAt) };
       }
       try { return { entry: { ...entry, ...metadata }, env: flowEnv(ctx, s.id, logDir, next) }; }
       catch (error) { return { fail: `准备续跑授权的本地运行配置时出错：${error.message}` }; }
@@ -1501,7 +1556,7 @@ async function briefChat(ctx, s) {
       continue;
     }
     const text = lineForChat(l, now, tz);
-    if (text) news.push(text);
+    if (text) news.push(l.kind === "answered" && l.button ? `${text}（版本卡按钮授权，用 --chain --answer ${l.id} 起流程）` : text);
     else if (l.kind === "wake.end" && l.state === "failed") news.push(`- #${l.seq} ${stamp(l.at, now, tz)} 这次没看成：${String(l.error ?? "没有说明").slice(0, 80)}`);
   }
   const asks = s.asks.filter((a) => a.state === "open");
