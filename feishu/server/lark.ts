@@ -87,10 +87,16 @@ export async function replyCard(cli: LarkCli, messageId: string, card: object): 
  * Sends a card to a chat as a new message and returns its message ID. Feishu sends at most one
  * message per `uuid` within an hour, so a repeated send with the same key is not a duplicate.
  */
-export async function sendCard(cli: LarkCli, chatId: string, card: object, uuid?: string): Promise<string> {
+export async function sendCard(
+  cli: LarkCli,
+  chatId: string,
+  card: object,
+  uuid?: string,
+  receiveIdType: "chat_id" | "open_id" = "chat_id",
+): Promise<string> {
   const data = await run(
     cli,
-    ["api", "POST", "/open-apis/im/v1/messages", "--params", JSON.stringify({ receive_id_type: "chat_id" }), "--data", "-"],
+    ["api", "POST", "/open-apis/im/v1/messages", "--params", JSON.stringify({ receive_id_type: receiveIdType }), "--data", "-"],
     {
       body: {
         receive_id: chatId,

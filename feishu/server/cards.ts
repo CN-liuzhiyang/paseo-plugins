@@ -549,6 +549,18 @@ export function canceledCard(run: RunView, reason: string, now: number): object 
   );
 }
 
+/**
+ * For a request from an agent no Feishu chat owns, such as a scheduled run's, that has waited
+ * unanswered: Feishu has no button for it, so it says where to answer.
+ */
+export function unattendedApprovalCard(input: { what: string; agent: string; cwd: string; minutes: number }): object {
+  return card(
+    "有个会话在等你批准",
+    "orange",
+    `${escape(input.agent)} 已经等了 ${input.minutes} 分钟：\n\n> ${escape(input.what)}\n\n到 Paseo App 里批准或拒绝，它才会接着跑。\n\n<font color='grey'>${escape(input.cwd)}</font>`,
+  );
+}
+
 export function noRouteCard(chatId: string): object {
   return card(
     "这个会话还没有路由",

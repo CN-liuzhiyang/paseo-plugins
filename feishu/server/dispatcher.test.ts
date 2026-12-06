@@ -64,6 +64,8 @@ interface FakeAgent {
   createdAt: string;
   order: number;
   pendingPermissions: AgentPermissionRequest[];
+  cwd?: string;
+  title?: string | null;
 }
 
 /** Stands in for Paseo's agent registry; share one between harnesses to model a restart. */
@@ -105,6 +107,7 @@ function harness(
     botId?: () => Promise<string | null>;
     people?: People;
     clock?: number;
+    unattendedMs?: number;
   } = {},
 ) {
   const paseo = options.paseo ?? registry();
@@ -136,6 +139,7 @@ function harness(
     if (hold[kind]) await new Promise<void>((resolve) => waiters.push(resolve));
   };
   const faults = { sendFails: false };
+  const told: Array<{ openId: string; title: string; body: string; uuid?: string }> = [];
   const lark: Lark = {
     async reply(messageId, card) {
       record("reply", messageId, card);
@@ -148,6 +152,11 @@ function harness(
       record("send", chatId, card, uuid);
       cards += 1;
       return `om_card${cards}`;
+    },
+    async sendToUser(openId, card, uuid) {
+      const view = card as { header: { title: { content: string } }; body: { elements: Array<{ content: string }> } };
+      told.push({ openId, title: view.header.title.content, body: view.body.elements[0].content ?? "", ...(uuid ? { uuid } : {}) });
+      return "om_told";
     },
     async patch(cardId, card) {
       record("patch", cardId, card);
@@ -234,6 +243,7 @@ function harness(
     audit: (kind, fields) => audits.push({ kind, ...fields }),
     now: () => clock,
     paintIntervalMs: 0,
+    ...(options.unattendedMs !== undefined ? { unattendedMs: options.unattendedMs } : {}),
     ...(options.readIncoming ? { readIncoming: options.readIncoming } : {}),
     ...(options.botId ? { botId: options.botId } : {}),
     ...(options.people ? { people: options.people } : {}),
@@ -312,6 +322,7 @@ function harness(
     paseo,
     created: paseo.created,
     sent,
+    told,
     logs,
     audits,
     settle,
@@ -1883,4 +1894,54 @@ test("each turn's card has its own key, also when Paseo gives the turn no ID", a
   assert.notEqual(keys[0], keys[1]);
   assert.equal(keys[2], uuidOf(agentId, "autonomous-9"));
   assert.ok(keys.every((key) => key?.length === 48));
+});
+
+test("a request from an agent no chat owns is told to the admins once it has waited, and only if still open", async () => {
+  const h = harness({ unattendedMs: 20 });
+  const shell: AgentPermissionRequest = {
+    id: "req-job",
+    provider: "claude",
+    kind: "tool",
+    name: "Bash",
+    input: { command: "curl wttr.in" },
+    detail: { type: "shell", command: "curl wttr.in" },
+  };
+  const lone = (id: string) =>
+    h.paseo.agents.set(id, {
+      id,
+      workspaceId: "wks_job",
+      provider: "claude",
+      labels: {},
+      status: "running",
+      archivedAt: null,
+      createdAt: new Date(0).toISOString(),
+      order: 50,
+      pendingPermissions: [],
+      cwd: "/work",
+      title: "洗车提醒",
+    });
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 60));
+
+  // Still open after the wait: the admin hears of it, in their own chat, once.
+  lone("agent-job");
+  await h.ask("agent-job", shell);
+  assert.equal(h.told.length, 0);
+  await wait();
+  assert.equal(h.told.length, 1);
+  assert.equal(h.told[0].openId, SENDER);
+  assert.match(h.told[0].body, /洗车提醒/);
+  assert.match(h.told[0].body, /curl wttr\.in/);
+
+  // Answered in Paseo meanwhile: nothing to say.
+  lone("agent-quick");
+  await h.ask("agent-quick", { ...shell, id: "req-quick" });
+  await h.resolve("agent-quick", "req-quick", { behavior: "allow" });
+  await wait();
+  assert.equal(h.told.length, 1);
+
+  // A chat's own agent has its card; no second notice.
+  const chatAgent = await idle(h);
+  await h.ask(chatAgent, { ...shell, id: "req-chat" });
+  await wait();
+  assert.equal(h.told.length, 1);
 });

@@ -19,6 +19,7 @@ import {
   receivedCard,
   runningCard,
   staleApprovalCard,
+  unattendedApprovalCard,
   strangerCard,
   letInCard,
   waitingCard,
@@ -60,6 +61,8 @@ const REMEMBERED_MESSAGES = 1_000;
 const FOLLOW_WAIT_MS = 3_000;
 // How long an answer sent from a card may go without Paseo confirming it.
 const CONFIRM_MS = 15_000;
+// How long a request nobody in Feishu owns may wait before the admins are told about it.
+const UNATTENDED_MS = 5 * 60_000;
 const REMEMBERED_ORPHANS = 100;
 // Worded like the orchestration runtime's gate, which has the same blind spot.
 // How much of the history's tail to read for the answer a turn ended with.
@@ -189,6 +192,8 @@ export function lastResetAt(now: number, hhmm: string): number {
 export interface Lark {
   reply(messageId: string, card: object): Promise<string>;
   send(chatId: string, card: object, uuid?: string): Promise<string>;
+  /** A card in the person's own chat with the bot, for what no chat is the place for. */
+  sendToUser(openId: string, card: object, uuid?: string): Promise<string>;
   patch(cardId: string, card: object): Promise<void>;
 }
 
@@ -196,6 +201,7 @@ export function larkOf(cli: LarkCli): Lark {
   return {
     reply: (messageId, card) => replyCard(cli, messageId, card),
     send: (chatId, card, uuid) => sendCard(cli, chatId, card, uuid),
+    sendToUser: (openId, card, uuid) => sendCard(cli, openId, card, uuid, "open_id"),
     patch: (cardId, card) => patchCard(cli, cardId, card),
   };
 }
@@ -243,11 +249,16 @@ export function createDispatcher(deps: {
   directory?: Directory;
   now?: () => number;
   paintIntervalMs?: number;
+  /** How long an unclaimed permission request waits before the admins are told; for tests. */
+  unattendedMs?: number;
 }) {
   const { paseo, lark, readSettings, log, audit } = deps;
   const readIncoming = deps.readIncoming ?? textOnly;
   const now = deps.now ?? Date.now;
   const paintIntervalMs = deps.paintIntervalMs ?? PAINT_INTERVAL_MS;
+  const unattendedMs = deps.unattendedMs ?? UNATTENDED_MS;
+  // Requests from agents no Feishu chat owns, each with the timer that will tell the admins.
+  const unattended = new Map<string, NodeJS.Timeout>();
   const seen = new Set<string>();
   const seenActions = new Set<string>();
   const runs = new Map<string, Run>();
@@ -1019,6 +1030,49 @@ export function createDispatcher(deps: {
     });
   }
 
+  /**
+   * A request from an agent no Feishu chat owns, such as a scheduled run's, has no card to answer
+   * on, and nobody may be looking at Paseo. If it is still open after a while, the admins get
+   * told where to answer it. Paseo, not this plugin's memory, says whether it still is.
+   */
+  function watchUnattended(agentId: string, request: AgentPermissionRequest): void {
+    const key = answerKey(agentId, request.id);
+    if (unattended.has(key)) return;
+    const timer = setTimeout(() => {
+      void tellAdmins(agentId, request).finally(() => unattended.delete(key));
+    }, unattendedMs);
+    timer.unref();
+    unattended.set(key, timer);
+  }
+
+  async function tellAdmins(agentId: string, request: AgentPermissionRequest): Promise<void> {
+    if (stopped) return;
+    try {
+      const live = await paseo.agents.ref(agentId).refresh().catch(() => null);
+      const agent = live?.agent;
+      if (!agent || agent.archivedAt || agent.labels[CHAT_LABEL]) return;
+      if (!agent.pendingPermissions.some((open) => open.id === request.id)) return;
+      const settings = await readSettings();
+      if (!settings) return;
+      const card = unattendedApprovalCard({
+        what: describePermission(request),
+        agent: (agent.title ?? "").trim() || `agent ${agentId.slice(0, 8)}`,
+        cwd: agent.cwd,
+        minutes: Math.max(1, Math.round(unattendedMs / 60_000)),
+      });
+      const uuid = createHash("sha256").update(answerKey(agentId, request.id)).digest("hex").slice(0, 48);
+      for (const openId of settings.senders) {
+        await lark.sendToUser(openId, card, uuid).catch((error: unknown) =>
+          log(`tell ${openId} about unanswered ${request.id}: ${describe(error)}`));
+      }
+      audit("feishu.approval.unattended", {
+        agentId, requestId: request.id, tool: request.name, what: describePermission(request),
+      });
+    } catch (error) {
+      log(`unattended request ${request.id}: ${describe(error)}`);
+    }
+  }
+
   async function onPermissionRequested(event: Event<"agent.permission_requested">): Promise<void> {
     const run = runs.get(event.agent.id);
     const { request } = event;
@@ -1058,6 +1112,7 @@ export function createDispatcher(deps: {
       // A turn whose card is still going out keeps the request for its run.
       const claim = claims.get(event.agent.id);
       if (claim && claim.ended === null) claim.pending.set(request.id, { request, askedAt, notice: null });
+      else if (!claim) watchUnattended(event.agent.id, request);
       return;
     }
     run.pending.set(request.id, { request, askedAt, notice: null });
@@ -1357,6 +1412,8 @@ export function createDispatcher(deps: {
     for (const answer of questionAnswers.values()) clearTimeout(answer.timer);
     questionAnswers.clear();
     questionCards.clear();
+    for (const timer of unattended.values()) clearTimeout(timer);
+    unattended.clear();
     for (const run of runs.values()) {
       run.unfollow?.();
       run.painter.stop();
