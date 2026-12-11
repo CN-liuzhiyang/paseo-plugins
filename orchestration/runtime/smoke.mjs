@@ -19,7 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { define, text, choice, list } from "./step.mjs";
 import { flow, checkFlow } from "./flow.mjs";
-import { fenceFor, FENCES } from "./fences.mjs";
+import { fenceFor } from "./fences.mjs";
 import { runFlow } from "./run.mjs";
 import { readEvents, checkEvents } from "./events.mjs";
 import { carrierPrompt } from "./gate.mjs";
@@ -207,7 +207,7 @@ check("roles: committees name real roles", unknownMembers.length === 0, unknownM
 const unfenced = Object.entries(roster.roles).filter(([name]) => name !== "gate").flatMap(([name, entry]) =>
   ["none", "workspace"].filter((level) => throws(() => fenceFor(entry.provider, level))).map((level) => `${name}:${level}`),
 );
-check("fences: every role can run a none and a workspace step", unfenced.length === 0, unfenced.join(", ") || Object.keys(FENCES).join(", "));
+check("fences: every role can run a none and a workspace step", unfenced.length === 0, unfenced.join(", "));
 check("fences: the gate's carrier (role gate) can ask a person", !throws(() => fenceFor(roster.roles.gate.provider, "ask-human")));
 
 // --- Flows -------------------------------------------------------------

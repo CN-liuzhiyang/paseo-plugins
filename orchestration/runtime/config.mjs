@@ -9,6 +9,7 @@
 //     "flowsDirs": ["D:\\private\\flows"],
 //     "logDir": "D:\\private\\logs",
 //     "hosts": { "build-box": "ssh://me@build-box", "home": "https://app.paseo.sh/#offer=..." },
+//     "fences": { "acme": { "none": { "mode": "read-only", "enforced": false, "note": "Read-only mode listed by the provider; enforcement untested." } } },
 //     "stewards": { "*": { "cwd": "D:\\private\\ops", "guide": ["D:\\private\\GUIDE.md"] }, "build-and-ship": { "agent": "<agent id>" } }
 //   }
 //
@@ -18,6 +19,9 @@
 // `hosts` names the daemons `orch.mjs run --host <name>` can reach. A pairing
 // URL is a credential -- whoever holds it can drive that daemon -- so it lives
 // here and runs record only the name.
+// `fences` adds families outside the built-in fence table. Each declared level
+// takes a mode id (or null for a provider without selectable modes), an
+// `enforced` boolean and a non-blank `note` recording the mode's basis.
 //
 // `stewards` says who is told when a run ends that nobody is waiting for (wake.mjs, CONVENTIONS.md "跑完叫醒"): by flow name, `*` for
 // the flows not named. Each is exactly one of `agent` (a session that is already there), `workspace` (a Paseo workspace id) or `cwd` (a
@@ -33,10 +37,12 @@
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { FENCES, LEVELS } from "./builtin-fences.mjs";
 
 export const CONFIG_HOME = path.join(os.homedir(), ".paseo-orchestration");
 
 const STEWARD_FLOW = /^(\*|[a-z][a-z0-9-]*)$/;
+const PROVIDER_FAMILY = /^[a-z][a-z0-9-]*$/;
 const filled = (v) => typeof v === "string" && v.length > 0;
 
 /** Why `stewards` does not fit, or true. */
@@ -56,6 +62,29 @@ function stewardsProblem(value) {
   return true;
 }
 
+/** Why `fences` does not fit, or true. */
+function fencesProblem(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return "expected an object keyed by provider family";
+  for (const [family, levels] of Object.entries(value)) {
+    if (!PROVIDER_FAMILY.test(family)) return `"${family}" is not a provider family name (expected ${PROVIDER_FAMILY})`;
+    if (Object.hasOwn(FENCES, family)) return `built-in provider family "${family}" cannot be overridden`;
+    if (levels === null || typeof levels !== "object" || Array.isArray(levels)) return `"${family}" must be an object keyed by fence level`;
+    for (const [level, fence] of Object.entries(levels)) {
+      const at = `"${family}.${level}"`;
+      if (!LEVELS.includes(level)) return `${at} is an unknown fence level (expected ${LEVELS.join(", ")})`;
+      if (fence === null || typeof fence !== "object" || Array.isArray(fence)) return `${at} must be an object`;
+      const fields = Object.keys(fence);
+      if (fields.length !== 3 || !["mode", "enforced", "note"].every((key) => Object.hasOwn(fence, key))) {
+        return `${at} must contain exactly mode, enforced, and note`;
+      }
+      if (!(fence.mode === null || typeof fence.mode === "string" && fence.mode.trim())) return `${at}.mode must be a non-blank mode id or null`;
+      if (typeof fence.enforced !== "boolean") return `${at}.enforced must be a boolean`;
+      if (typeof fence.note !== "string" || !fence.note.trim()) return `${at}.note must be a non-blank string`;
+    }
+  }
+  return true;
+}
+
 const KEYS = {
   paseoInstallDir: (v) => typeof v === "string" && v.length > 0,
   rolesDirs: (v) => Array.isArray(v) && v.every((d) => typeof d === "string" && d.length > 0),
@@ -63,6 +92,7 @@ const KEYS = {
   logDir: (v) => typeof v === "string" && v.length > 0,
   hosts: (v) =>
     v !== null && typeof v === "object" && !Array.isArray(v) && Object.values(v).every((e) => typeof e === "string" && e.length > 0),
+  fences: fencesProblem,
   stewards: stewardsProblem,
 };
 
@@ -91,6 +121,7 @@ export function parseConfig(source, where) {
 let cached;
 
 /** @returns {{ paseoInstallDir?: string, rolesDirs?: string[], flowsDirs?: string[], logDir?: string, hosts?: Record<string, string>,
+ *   fences?: Record<string, Record<string, { mode: string | null, enforced: boolean, note: string }>>,
  *   stewards?: Record<string, { agent?: string, workspace?: string, cwd?: string, role?: string, guide?: string[] }> }} */
 export function loadConfig() {
   if (cached) return cached;

@@ -52,6 +52,7 @@ function conversation({ firsts = [], replies = [], gone = [], askUnknown = false
   });
   const sends = [];
   const asks = [];
+  const completedSends = new Map();
   const executor = {
     ...base,
     sends,
@@ -63,7 +64,11 @@ function conversation({ firsts = [], replies = [], gone = [], askUnknown = false
     },
     inspect: async (id) => {
       if (gone.includes(id)) throw cliError("AGENT_NOT_FOUND", `Agent not found: ${id}`);
-      return base.inspect(id);
+      const detail = await base.inspect(id);
+      // Paseo reports cumulative session usage. The base fake reports one turn.
+      const turns = 1 + (completedSends.get(id) ?? 0);
+      const { usd, inputTokens, outputTokens } = detail.usage;
+      return { ...detail, usage: { usd: usd * turns, inputTokens: inputTokens * turns, outputTokens: outputTokens * turns } };
     },
   };
   if (!noSend) {
@@ -73,7 +78,9 @@ function conversation({ firsts = [], replies = [], gone = [], askUnknown = false
       if (agent) agent.archived = false;
       const next = replyQueue.shift();
       if (next instanceof Error) throw next;
-      return typeof next === "function" ? next(request) : next;
+      const answer = typeof next === "function" ? await next(request) : next;
+      completedSends.set(request.agentId, (completedSends.get(request.agentId) ?? 0) + 1);
+      return answer;
     };
   }
   return executor;

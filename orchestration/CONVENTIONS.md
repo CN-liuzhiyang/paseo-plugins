@@ -412,7 +412,7 @@ step 声明 `effects`，**必填、没有默认**：
 `$.gate` 之后用 `$.do` 执行，不交给 agent。hotfix 就是这么做的：agent 交回文件内容，人批准之后，
 脚本写入的是它手里那份原文。旧的 `readOnly: true` 会直接报错并提示改用 `effects`。
 
-`effects` 经 **`runtime/fences.mjs` 的栅栏表**变成 provider 的 mode。脚本里不再出现任何 provider 词汇
+`runtime/fences.mjs` 按 **栅栏表**把 `effects` 变成 provider 的 mode。脚本里不再出现任何 provider 词汇
 （`auto`、`default`），`$.ask` 传 `mode` 直接报错。表里每一格是 `{ mode, enforced, note }`，每个值都写了
 依据；`enforced: false` 的格子会在运行里产生一条 caveat，`call.start.fence` 里也有：
 
@@ -423,7 +423,9 @@ step 声明 `effects`，**必填、没有默认**：
 | pi | 无 mode，不强制 | 无 mode，不强制 | 不支持 |
 | orch-gate | 不支持 | 不支持 | 无 mode，强制（不带模型，只起一张卡） |
 
-表里没有的 family、或某一格不支持，**直接报错**（fail closed），不会退回 Paseo 的默认 mode——那正是
+内置表之外的 family 由本机 `~/.paseo-orchestration/config.json` 的 `fences` 补充。每格的 `note` 写明 mode 的依据，
+`enforced` 按 provider 是否实际强制如实填写。
+内置表和本机配置都没有的 family、或未声明的等级，**直接报错**（fail closed），不会退回 Paseo 的默认 mode——那正是
 "结构化调用卡在没人应答的权限请求上、花完钱才炸"的来路。
 
 每一格的依据：
@@ -457,7 +459,7 @@ step 声明 `effects`，**必填、没有默认**：
   sandbox 时才问，工作目录里的写不问，所以不支持。载体角色 `gate` 默认是 `orch-gate/card`（插件 provider，
   见下文「人闸」）；指向模型时用 claude。
 
-加一个 provider 就是往表里加一行，并写上每一格的依据。这是有意的：换 provider 应该是一次决定。
+接入 provider 时，为需要的等级逐一声明栅栏。这是有意的：换 provider 应该是一次决定。
 跨 provider 统一栅栏语义仍然是空位——这张表只是把"哪里没统一"写成了数据，假装统一了才是 bug。
 
 ---

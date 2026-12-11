@@ -249,7 +249,7 @@ CLI 已经覆盖全部编排动作：
 人批准"——它不存在，声明它直接报错。越权直接拒绝，不升级成人闸。
 
 **栅栏是数据。** step 声明 `effects`，`runtime/fences.mjs` 把它换成每家 provider 的 mode，并说明是否被
-机械强制；未知 provider 直接报错。见 CONVENTIONS R8。
+机械强制。内置表之外的 provider family 可通过本机配置的 `fences` 补充。见 CONVENTIONS R8。
 
 ## 成本怎么收回来的
 

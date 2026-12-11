@@ -19,7 +19,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { objectSchema, assertBuilderSchema, definedSteps } from "./step.mjs";
 import { loadRoster } from "./roster.mjs";
-import { FENCES } from "./fences.mjs";
+import { fenceTableFor } from "./fences.mjs";
 
 export { define, text, flag, count, choice, list, group } from "./step.mjs";
 export { pointer, CheckFailed } from "./answer.mjs";
@@ -280,7 +280,7 @@ export async function checkFlow(target, { roster } = {}) {
   const roles = roster ?? (await loadRoster());
   for (const [name, entry] of Object.entries(roles.roles)) {
     const family = entry.provider.split("/")[0];
-    if (!FENCES[family]) warnings.push(`role "${name}" runs on ${family}, which has no fence in runtime/fences.mjs: any $.ask on it will be refused`);
+    if (!fenceTableFor(family)) warnings.push(`role "${name}" runs on ${family}, which has no built-in or configured fence: any $.ask on it will be refused`);
   }
 
   return { ok: problems.length === 0, flow: describeFlow(f), steps, problems, warnings, notChecked: NOT_CHECKED };
