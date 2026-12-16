@@ -4,12 +4,12 @@ import { Pressable, Text, View, type ScrollView as NativeScrollView } from "reac
 import { reusedLead } from "../shared/detail";
 import { buildGraph, END, hero, inputLabel, START } from "../shared/graph";
 import { runStatus, type RunStatus } from "../shared/run";
-import { useNow, useResultSummary, useRun, type RunSnapshot } from "./data";
+import { useNow, useResultSummary, useRun, useRunHistory, type RunSnapshot } from "./data";
 import { Drawer } from "./drawer";
 import { eventRecord, EventsView } from "./events-view";
 import { GraphView } from "./graph-view";
 import { ResizableDrawer } from "./resize";
-import { RunOverview } from "./run-overview";
+import { RunHistory, RunOverview } from "./run-overview";
 import { TimelineView } from "./timeline-view";
 import { Banner, LinkButton, ProvideUi, useUi } from "./ui";
 
@@ -26,13 +26,14 @@ function endTime(at: string, status: RunStatus) {
 }
 
 export function RunDetail({
-  runId, initialSelect = null, onBack, onPick, action,
+  runId, initialSelect = null, onBack, onPick, onOpenRun, action,
 }: {
   runId: string;
   initialSelect?: string | null;
   onBack(): void;
   /** Told whenever the person selects a node, so the place can be kept. */
   onPick?(key: string): void;
+  onOpenRun?(runId: string): void;
   /** Shown beside the back link: another place to open this run. */
   action?: ReactNode;
 }) {
@@ -41,6 +42,7 @@ export function RunDetail({
   const snap = useRun(runId);
   const run = snap.run;
   const summary = useResultSummary(runId, !snap.polling && run.end !== null);
+  const history = useRunHistory(runId, Boolean(run.start?.resumeOf));
   const now = useNow(snap.polling);
   const status = runStatus(run, now, snap.staleMs, snap.process);
   const [tab, setTab] = useState<Tab | null>(null);
@@ -128,6 +130,7 @@ export function RunDetail({
               <>
                 {contextTitle ? <Text style={[ui.styles.text, { fontSize: compact ? 16 : 17, lineHeight: 23 }]} selectable>{contextTitle}</Text> : null}
                 <RunOverview run={run} status={status} now={now} top={top} summary={summary} compact={compact} onSource={selectSource} onSelect={select} />
+                {history ? <RunHistory history={history} runId={runId} run={run} status={status} now={now} onOpenRun={onOpenRun} /> : null}
                 <View
                   style={{ borderTopWidth: 1, borderTopColor: c.border, paddingTop: 13, marginTop: compact ? 2 : 14, gap: 12 }}
                   onLayout={(event) => {

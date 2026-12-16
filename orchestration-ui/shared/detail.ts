@@ -5,6 +5,40 @@ import { formatCost, formatDuration } from "./format";
 import type { Graph, Stage } from "./graph";
 import { ms, hasUncountedCodex, runCost, type CallState, type RunState, type RunStatus } from "./run";
 
+function objectOf(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((item, i) => sameJson(item, b[i]));
+  const left = objectOf(a);
+  const right = objectOf(b);
+  if (!left || !right) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && sameJson(left[key], right[key]));
+}
+
+export function inputGroups(input: unknown, schema: unknown) {
+  const supplied = objectOf(input);
+  if (!supplied) return null;
+  const fields = objectOf(objectOf(schema)?.properties) ?? {};
+  const rows = [...new Set([...Object.keys(fields), ...Object.keys(supplied)])].map((key) => {
+    const field = objectOf(Object.hasOwn(fields, key) ? fields[key] : null);
+    const present = Object.hasOwn(supplied, key);
+    const knownDefault = field !== null && Object.hasOwn(field, "default");
+    const description = typeof field?.description === "string" ? field.description : null;
+    const value = present ? supplied[key] : field?.default;
+    return { key, description, present, value, knownDefault };
+  });
+  return [
+    { label: "改过的值", rows: rows.filter((row) => row.present && row.knownDefault && !sameJson(row.value, objectOf(fields[row.key])?.default)) },
+    { label: "默认值", rows: rows.filter((row) => row.knownDefault && (!row.present || sameJson(row.value, objectOf(fields[row.key])?.default))) },
+    { label: "已填写 · 默认值未知", rows: rows.filter((row) => row.present && !row.knownDefault) },
+    { label: "未填写", rows: rows.filter((row) => !row.present && !row.knownDefault) },
+  ].filter((group) => group.rows.length);
+}
+
 /** What "taken from an earlier run" is called wherever it is drawn. */
 export const REUSED_LEAD = (steps: number) => `前面 ${steps} 步沿用上一段`;
 

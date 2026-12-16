@@ -38,7 +38,9 @@ function useRunWorkspace(paseo: PaseoApi, runId: string): string | null {
   return workspaceId;
 }
 
-function OneRun({ runId, node, actions, onBack }: { runId: string; node: string | null; actions: SurfaceActions; onBack(): void }) {
+function OneRun({ runId, node, actions, onBack, onOpenRun }: {
+  runId: string; node: string | null; actions: SurfaceActions; onBack(): void; onOpenRun(runId: string): void;
+}) {
   const workspaceId = useRunWorkspace(actions.paseo, runId);
   const [picked, setPicked] = useState<string | null>(node);
   return (
@@ -47,6 +49,7 @@ function OneRun({ runId, node, actions, onBack }: { runId: string; node: string 
       initialSelect={node}
       onBack={onBack}
       onPick={setPicked}
+      onOpenRun={onOpenRun}
       action={
         workspaceId ? (
           <Button icon="PanelsTopLeft" label="在 workspace 中打开" onPress={() => actions.openInWorkspace(workspaceId, runId, picked)} />
@@ -76,6 +79,7 @@ export function RunsSurface(props: PluginScreenProps & { actions: SurfaceActions
           node={props.params.node ?? null}
           actions={actions}
           onBack={() => go(from ? { flow: from } : {})}
+          onOpenRun={(run) => go(from ? { run, from } : { run })}
         />
       ) : flowName !== null ? (
         <FlowDetail name={flowName} onBack={() => go({})} onOpenRun={(run) => go({ run, from: flowName })} />

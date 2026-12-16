@@ -66,7 +66,7 @@ function cleanLabel(raw: unknown): string | null {
   return chars.length > LABEL_LIMIT ? `${chars.slice(0, LABEL_LIMIT - 1).join("")}…` : text;
 }
 
-function webUrl(raw: unknown): string | null {
+export function webUrl(raw: unknown): string | null {
   if (typeof raw !== "string" || raw === "" || raw.length > URL_LIMIT || UNSAFE_IN_URL.test(raw)) return null;
   try {
     const parsed = new URL(raw);

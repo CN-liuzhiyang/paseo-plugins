@@ -147,6 +147,25 @@ export const resultSummaryRpc = defineRpc({
   output: summaryResponse,
 });
 
+const attemptSchema = z.object({
+  runId: z.string(),
+  startedAt: z.string().nullable(),
+  endedAt: z.string().nullable(),
+  status: z.string(),
+  reason: z.string().nullable(),
+  usd: z.number().nullable(),
+  partial: z.boolean(),
+  estimated: z.boolean(),
+});
+
+export type RunAttempt = z.output<typeof attemptSchema>;
+
+export const runHistoryRpc = defineRpc({
+  name: "orchestration-ui.runs.history",
+  input: z.object({ runId: z.string().regex(RUN_ID) }),
+  output: z.object({ prior: z.array(attemptSchema), complete: z.boolean() }),
+});
+
 export const readRunRpc = defineRpc({
   name: "orchestration-ui.runs.read",
   input: z.object({

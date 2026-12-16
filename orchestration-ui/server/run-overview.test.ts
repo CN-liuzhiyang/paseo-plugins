@@ -2,10 +2,47 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getResultSummary, type Ran } from "./catalog";
 import { foldEvents } from "../shared/run";
-import { approvalsOf, elapsedOf, fallbackResult, overviewCost, overviewDuration } from "../shared/run-overview";
+import { inputGroups } from "../shared/detail";
+import { approvalsOf, elapsedOf, fallbackResult, historyTotals, overviewCost, overviewDuration, resultText } from "../shared/run-overview";
 
 const epoch = Date.parse("2026-01-01T00:00:00.000Z");
 const time = (ms: number) => new Date(epoch + ms).toISOString();
+
+test("fallback keeps revision labels and safely shortens a release link", () => {
+  const result = resultText("Desktop r104；Mobile r82 · https://example.com/releases/v2.1.0?a=x;y", "完成");
+  assert.equal(result.conclusion, "完成");
+  assert.deepEqual(result.lines, [
+    [{ text: "Desktop r104", url: null }],
+    [{ text: "Mobile r82", url: null }],
+    [{ text: "v2.1.0", url: "https://example.com/releases/v2.1.0?a=x;y" }],
+  ]);
+  assert.deepEqual(resultText("https://user:pass@example.com/", "完成").lines,
+    [[{ text: "https://user:pass@example.com/", url: null }]]);
+  assert.equal(resultText("已交付".repeat(100), "完成").lines[0]?.[0]?.text, "已交付".repeat(100));
+});
+
+test("history excludes gaps, merges overlap, and gives the scope of known prices", () => {
+  const base = { runId: "earlier", status: "failed", reason: "blocked", estimated: false, partial: false };
+  const summary = historyTotals([
+    { ...base, startedAt: time(0), endedAt: time(100), usd: 1 },
+    { ...base, startedAt: time(50), endedAt: time(120), usd: null },
+    { ...base, startedAt: time(150), endedAt: time(170), usd: 2, partial: true, estimated: true },
+  ], true);
+  assert.deepEqual(summary, { duration: 140, incompleteTime: false, usd: 3, priced: 2, partial: true, estimated: true });
+  assert.equal(historyTotals([], false).incompleteTime, true);
+});
+
+test("input defaults use recorded values, distinguish omitted keys, and compare JSON structurally", () => {
+  const groups = inputGroups({ changed: false, same: { b: 2, a: 1 }, legacy: "" }, { properties: {
+    same: { default: { a: 1, b: 2 } }, changed: { default: true }, omitted: { default: null }, missing: {},
+  } });
+  assert.deepEqual(groups?.map(({ label, rows }) => [label, rows.map(({ key, present }) => [key, present])]), [
+    ["改过的值", [["changed", true]]],
+    ["默认值", [["same", true], ["omitted", false]]],
+    ["已填写 · 默认值未知", [["legacy", true]]],
+    ["未填写", [["missing", false]]],
+  ]);
+});
 const fixture = () => {
   const events: unknown[] = [];
   const emit = (kind: string, ms: number, data: object) =>

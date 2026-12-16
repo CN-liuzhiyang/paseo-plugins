@@ -1,7 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { RpcOutput } from "@getpaseo/plugin";
-import type { listRunsRpc, readRunRpc, RunSummary } from "../shared/rpc";
+import { RUN_ID, type listRunsRpc, type readRunRpc, type RunAttempt, type RunSummary } from "../shared/rpc";
 import { cardOf } from "../shared/card";
 import { activity } from "../shared/format";
 import { hero, inputLabel, phaseStrip } from "../shared/graph";
@@ -284,7 +284,40 @@ export function createRunIndex({ now = Date.now, probe = localProbe }: RunIndexO
     return { state: "ok", detail: "", runs: order.map(({ summary }) => summary), total: files.length };
   }
 
-  return { list };
+  async function history(runsDir: string, runId: string, staleMs: number) {
+    const prior: RunAttempt[] = [];
+    const seen = new Set<string>();
+    let next: string | null = runId;
+    // Read predecessors by ID, including runs older than the recent-runs list.
+    while (next && RUN_ID.test(next) && !seen.has(next) && seen.size < 100) {
+      seen.add(next);
+      const file = path.join(runsDir, next + SUFFIX);
+      try {
+        const { size, mtimeMs } = await stat(file);
+        const run = await summaryOf(file, next, size, mtimeMs, staleMs);
+        if (!run.card) break;
+        if (next !== runId) {
+          const partial = run.durationMs === null || Boolean(run.costUnknown || run.costNote);
+          prior.push({
+            runId: next,
+            startedAt: run.startedAt,
+            endedAt: run.card.endedAt,
+            status: run.status,
+            reason: run.stop?.reason ?? run.error?.message ?? run.hero?.title ?? null,
+            usd: partial && run.costUsd === 0 ? null : run.costUsd,
+            partial,
+            estimated: Boolean(run.costEstimated),
+          });
+        }
+        next = run.resumeOf;
+      } catch {
+        break;
+      }
+    }
+    return { prior: prior.reverse(), complete: next === null };
+  }
+
+  return { list, history };
 }
 
 /** One increment of one run's events, from a byte offset; with `check`, also whether its process lives. */

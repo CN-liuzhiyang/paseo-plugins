@@ -1,7 +1,7 @@
 import type { RpcOutput } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useEffect, useState } from "react";
-import { listFlowsRpc, listRunsRpc, readRunRpc, resultSummaryRpc, RUN_LIST_LIMIT } from "../shared/rpc";
+import { listFlowsRpc, listRunsRpc, readRunRpc, resultSummaryRpc, runHistoryRpc, RUN_LIST_LIMIT } from "../shared/rpc";
 import { readSummaryResponse, type ResultSummary } from "../shared/result-summary";
 import { createRun, foldEvents, runStatus, type ProcessCheck, type RunState } from "../shared/run";
 
@@ -144,6 +144,21 @@ export function useResultSummary(runId: string, ended: boolean): ResultSummary |
 }
 
 /** The current time, ticking while `active`. */
+export function useRunHistory(runId: string, hasPrior: boolean) {
+  const read = useRpc(runHistoryRpc);
+  const [result, setResult] = useState<{ runId: string; history: RpcOutput<typeof runHistoryRpc> } | null>(null);
+  useEffect(() => {
+    if (!hasPrior) return;
+    let active = true;
+    void read({ runId }).then(
+      (history) => { if (active) setResult({ runId, history }); },
+      () => { if (active) setResult({ runId, history: { prior: [], complete: false } }); },
+    );
+    return () => { active = false; };
+  }, [hasPrior, read, runId]);
+  return hasPrior && result?.runId === runId ? result.history : null;
+}
+
 export function useNow(active: boolean, everyMs = 1_000): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

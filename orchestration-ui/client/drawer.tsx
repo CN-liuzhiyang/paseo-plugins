@@ -11,7 +11,7 @@ import {
   formatCost,
   GATE_OUTCOME_LABEL,
 } from "../shared/format";
-import { replayedStage } from "../shared/detail";
+import { inputGroups, replayedStage } from "../shared/detail";
 import { callMarks, pathLabel, returnedFor, REUSED, stopLine } from "../shared/fixes";
 import { callTitle, headline, nodeState, shortModel, START, END, visitState, type Graph, type GraphVisit } from "../shared/graph";
 import { wakeLine } from "../shared/wake";
@@ -191,7 +191,7 @@ function StartDrawer({ run, now, proc, runId, events }: DrawerProps) {
       {start.affair ? <AffairLink affair={start.affair} /> : null}
       <Sec label="输入">
         <Box>
-          <Value value={start.input} schema={start.flow.inputs} />
+          <Inputs value={start.input} schema={start.flow.inputs} />
         </Box>
       </Sec>
       {caveats.length > 0 ? (
@@ -244,6 +244,38 @@ function StartDrawer({ run, now, proc, runId, events }: DrawerProps) {
       </Fold> : null}
     </View>
   );
+}
+
+function Inputs({ value, schema }: { value: unknown; schema: unknown }) {
+  const ui = useUi();
+  const groups = inputGroups(value, schema);
+  if (!groups?.length) return <Value value={value} schema={schema} />;
+  return groups.map(({ label, rows }) => (
+    <View key={label} style={{ gap: 9, marginBottom: 8 }}>
+      <Text style={ui.styles.heading}>{label}</Text>
+      {rows.map(({ key, description, present, knownDefault, value }) => {
+        const raw = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+        const folded = value !== null && typeof value === "object" ||
+          typeof value === "string" && (value.length > 100 || value.includes("\n") || /^[\s]*[\[{]/.test(value));
+        return (
+          <View key={key} style={{ gap: 2 }}>
+            {folded && raw !== undefined ? (
+              <Fold label={key}>
+                <Block text={raw} />
+                <CopyButton text={raw} label="复制原值" />
+              </Fold>
+            ) : (
+              <View style={[ui.styles.row, { flexWrap: "wrap" }]}>
+                <Text style={ui.styles.strong}>{key}</Text>
+                {present || knownDefault ? <Text selectable style={[ui.styles.text, { flexShrink: 1 }]}>{raw === "" ? "空字符串" : raw}</Text> : null}
+              </View>
+            )}
+            {description ? <Text style={ui.styles.small} selectable>{description}</Text> : null}
+          </View>
+        );
+      })}
+    </View>
+  ));
 }
 
 function processText(run: RunState, proc: ProcessCheck | null): string {

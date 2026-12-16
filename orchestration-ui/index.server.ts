@@ -1,6 +1,6 @@
 import type { PaseoApi } from "@getpaseo/client";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { listFlowsRpc, listRunsRpc, readCardRpc, readRunRpc, resultSummaryRpc, statusRpc, RUN_ID, RUN_LIST_LIMIT, type CardsState } from "./shared/rpc";
+import { listFlowsRpc, listRunsRpc, readCardRpc, readRunRpc, resultSummaryRpc, runHistoryRpc, statusRpc, RUN_ID, RUN_LIST_LIMIT, type CardsState } from "./shared/rpc";
 import { settingsDefinition, type Settings } from "./shared/settings";
 import { createCatalog, getResultSummary } from "./server/catalog";
 import { flowRows } from "./server/flows";
@@ -109,6 +109,11 @@ export default function contribute(server: PluginServerContext) {
     if (!orchPath.trim()) return { summary: null };
     const resolved = await resolveLogDir({ override: logDir, env: process.env, home: defaultHome() });
     return { summary: resolved.ok ? await getResultSummary(orchPath, resolved.info.logDir, runId) : null };
+  });
+
+  server.handle(runHistoryRpc, async ({ runId }) => {
+    const { resolved, staleMs } = await where();
+    return resolved.ok ? index.history(resolved.info.runsDir, runId, staleMs) : { prior: [], complete: false };
   });
 
   server.handle(readCardRpc, async ({ runId }) => {

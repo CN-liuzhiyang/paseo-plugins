@@ -104,6 +104,7 @@ function Panel({ workspaceId, focus, openAll }: { workspaceId: string; focus: Fo
           initialSelect={current?.runId === shown ? current.select : null}
           onBack={openAll}
           onPick={onPick}
+          onOpenRun={(runId) => focus.open(workspaceId, runId, null)}
         />
       </View>
     </View>

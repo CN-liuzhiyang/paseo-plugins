@@ -3,9 +3,11 @@ import { useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { formatUsd, GATE_OUTCOME_LABEL } from "../shared/format";
 import type { Hero } from "../shared/graph";
+import type { RunAttempt } from "../shared/rpc";
 import type { ResultSummary } from "../shared/result-summary";
-import { approvalsOf, elapsedOf, fallbackResult, overviewCost, overviewDuration } from "../shared/run-overview";
+import { approvalsOf, elapsedOf, fallbackResult, historyTotals, overviewCost, overviewDuration } from "../shared/run-overview";
 import type { RunState, RunStatus } from "../shared/run";
+import { follow } from "./affair";
 import { GATE_TONE } from "./looks";
 import { CopyButton, LinkButton, OpenAgent, useUi } from "./ui";
 
@@ -99,6 +101,19 @@ export function RunOverview({ run, status, now, top, summary, compact, onSource,
           <Text selectable accessibilityRole="header" style={{ color: c.foreground, fontSize: compact ? 26 : 32, fontWeight: "700" }}>
             {summary?.conclusion ?? fallback.conclusion}
           </Text>
+          {!summary ? fallback.lines.map((parts, index) => (
+            <View key={index} style={[ui.styles.row, { flexWrap: "wrap", gap: 4, minHeight: 23 }]}>
+              {parts.map(({ text, url }, index) => url ? (
+                <Pressable key={index} accessibilityRole="link" accessibilityHint={new URL(url).hostname}
+                  onPress={() => follow({ kind: "url", url }, null)} style={[ui.styles.row, { flexShrink: 1, gap: 4 }]}>
+                  <Icon name="ExternalLink" size={13} color={c.accent} />
+                  <Text style={[ui.styles.text, { color: c.accent }]}>{text}</Text>
+                </Pressable>
+              ) : run.end && status === "done" && parts.length === 1 && /\b(?:r\d+|v?\d+\.\d+\.\d+)\b/.test(text) && [...text].length <= 56 ? (
+                <LinkButton key={index} icon="Package" label={text} onPress={() => onSelect("@end")} />
+              ) : <Text key={index} selectable style={[ui.styles.muted, { flexShrink: 1 }]}>{text}</Text>)}
+            </View>
+          )) : null}
           {detail ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Icon name={status === "stopped" ? "Clock" : "Info"} size={16} color={ui.tone(tone)} />
@@ -173,6 +188,44 @@ export function RunOverview({ run, status, now, top, summary, compact, onSource,
         </View>
       </View>
     </>
+  );
+}
+
+export function RunHistory({ history, runId, run, status, now, onOpenRun }: {
+  history: { prior: RunAttempt[]; complete: boolean }; runId: string; run: RunState;
+  status: RunStatus; now: number; onOpenRun?: (runId: string) => void;
+}) {
+  const ui = useUi();
+  const cost = overviewCost(run);
+  const end = run.end?.at ?? (status === "lost" ? run.lastEventAt : new Date(now).toISOString());
+  const attempts = [...history.prior, {
+    runId, startedAt: run.startedAt, endedAt: end, status, reason: null,
+    usd: cost.usd, partial: cost.partial, estimated: cost.estimated,
+  }];
+  const totals = historyTotals(attempts, history.complete);
+  const ordinal = history.complete ? `第 ${attempts.length} 次运行` : `已找到 ${attempts.length} 次运行`;
+  return (
+    <View style={[ui.styles.card, { gap: 6 }]}>
+      <Text accessibilityRole="header" style={ui.styles.heading}>{ordinal}</Text>
+      <Text style={ui.styles.text}>合计用时 {overviewDuration(totals.duration)}{totals.incompleteTime ? "（部分运行）" : ""}</Text>
+      <Text style={ui.styles.muted}>
+        {totals.partial ? "已知费用" : "合计费用"} {totals.usd === null ? "未知" : `${totals.estimated ? "约 " : ""}${formatUsd(totals.usd)}`}
+        {totals.usd !== null && totals.partial ? `（${totals.priced} 次有记录，总费用未知）` : ""}
+      </Text>
+      <Expand label="此前的运行" icon="History" color={ui.theme.colors.foreground}>
+        {!history.complete ? <Text style={ui.styles.muted}>有更早的运行记录无法读取。</Text> : null}
+        {history.prior.map((attempt, index) => {
+          const title = history.complete ? `第 ${index + 1} 次运行` : "更早的运行";
+          return (
+            <View key={attempt.runId} style={{ gap: 2 }}>
+              {onOpenRun ? <LinkButton icon="ArrowUpRight" label={title} onPress={() => onOpenRun(attempt.runId)} />
+                : <Text style={ui.styles.strong}>{title}</Text>}
+              <Text style={ui.styles.muted} selectable>{attempt.reason ?? "停在哪未知"}</Text>
+            </View>
+          );
+        })}
+      </Expand>
+    </View>
   );
 }
 
