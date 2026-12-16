@@ -10,8 +10,8 @@ const MAX_ROWS = 2_000;
 /** Fields too long for a table cell; the drawer shows them in full. */
 const LONG = new Set(["v", "seq", "ts", "runId", "kind", "prompt", "schema", "content", "brief", "fence", "flow", "schemaFingerprint"]);
 
-function isObj(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+export function eventRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
 function rest(event: Record<string, unknown>): string {
@@ -24,22 +24,23 @@ export function EventsView({
   events,
   run,
   now,
-  onSelect,
+  onOpenEvent,
 }: {
   events: readonly unknown[];
   run: RunState;
   now: number;
-  onSelect(key: string): void;
+  onOpenEvent(index: number): void;
 }) {
   const ui = useUi();
   const c = ui.theme.colors;
-  const rows = events.length > MAX_ROWS ? events.slice(-MAX_ROWS) : events;
+  const first = Math.max(0, events.length - MAX_ROWS);
+  const rows = events.slice(first);
   const unknown = Object.entries(run.unknownKinds);
   const cell = { fontFamily: MONO, fontSize: 11.5, lineHeight: 16, color: c.foregroundMuted, flexShrink: 0 } as const;
   return (
     <View style={{ gap: 8 }}>
       <Text style={ui.styles.small}>
-        原始事件，按运行时写下的顺序。点带调用的一行，右边显示那个调用。契约见 orchestration/EVENTS.md。
+        点一行查看或复制事件全文。
       </Text>
       {run.problems.length > 0 || unknown.length > 0 ? (
         <Fold
@@ -68,16 +69,16 @@ export function EventsView({
       ) : null}
       {events.length > MAX_ROWS ? <Text style={ui.styles.small}>只列最近 {MAX_ROWS} 条，共 {events.length} 条。</Text> : null}
       <View style={{ borderTopWidth: 1, borderTopColor: c.border }}>
-        {rows.map((event, index) => {
-          if (!isObj(event)) return null;
-          const callId = typeof event.callId === "string" ? event.callId : null;
+        {rows.map((value, index) => {
+          const event = eventRecord(value) ?? {};
           const kind = String(event.kind ?? "?");
           const level = event.kind === "log" ? event.level : null;
           return (
             <Pressable
               key={index}
-              disabled={callId === null}
-              onPress={() => callId && onSelect(callId)}
+              accessibilityRole="button"
+              accessibilityLabel={`事件 ${String(event.seq ?? first + index)} ${kind}`}
+              onPress={() => onOpenEvent(first + index)}
               style={({ pressed }) => ({
                 flexDirection: "row",
                 gap: 8,

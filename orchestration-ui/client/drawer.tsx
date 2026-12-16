@@ -13,7 +13,8 @@ import {
 } from "../shared/format";
 import { replayedStage } from "../shared/detail";
 import { callMarks, pathLabel, returnedFor, REUSED, stopLine } from "../shared/fixes";
-import { callTitle, headline, hero, nodeState, shortModel, START, END, visitState, type Graph, type GraphVisit } from "../shared/graph";
+import { callTitle, headline, nodeState, shortModel, START, END, visitState, type Graph, type GraphVisit } from "../shared/graph";
+import { wakeLine } from "../shared/wake";
 import {
   caveatsOf,
   runCost,
@@ -30,6 +31,8 @@ import {
   type RunStatus,
 } from "../shared/run";
 import { GATE_TONE, KIND_LOOK, NODE_LOOK, VISIT_LOOK } from "./looks";
+import { AffairLink } from "./affair";
+import { eventRecord } from "./events-view";
 import { Json, Value } from "./value";
 import { AgentRef, Badge, Block, CopyButton, Fact, Fold, LinkButton, OpenAgent, useUi, type Tone } from "./ui";
 
@@ -44,6 +47,7 @@ export interface DrawerProps {
   selected: string;
   run: RunState;
   events: readonly unknown[];
+  eventIndex?: number | null;
   graph: Graph;
   status: RunStatus;
   now: number;
@@ -54,7 +58,8 @@ export interface DrawerProps {
 }
 
 export function Drawer(props: DrawerProps) {
-  const { selected, run, graph } = props;
+  const { selected, run, graph, events, eventIndex } = props;
+  if (eventIndex != null) return <RawEvent value={events[eventIndex]} onSelect={props.onSelect} />;
   if (selected === START) return <StartDrawer {...props} />;
   if (selected === END) return <EndDrawer {...props} />;
   const group = graph.groups.get(selected);
@@ -64,6 +69,23 @@ export function Drawer(props: DrawerProps) {
   const call = run.calls.get(selected);
   if (call) return <CallDrawer {...props} call={call} />;
   return <Empty />;
+}
+
+function RawEvent({ value, onSelect }: { value: unknown; onSelect(key: string): void }) {
+  const ui = useUi();
+  if (value === undefined) return <Text style={ui.styles.muted}>这条事件读不到。</Text>;
+  const event = eventRecord(value);
+  const seq = typeof event?.seq === "number" ? ` · ${event.seq}` : "";
+  const target = typeof event?.callId === "string" ? event.callId : event?.kind === "run.start" ? START : event?.kind === "run.end" ? END : null;
+  return (
+    <View style={{ gap: 10 }}>
+      <Head title={`事件原文${seq}`}>
+        <CopyButton label="复制全文" text={JSON.stringify(value, null, 2)} />
+        {target ? <LinkButton icon="PanelRight" label="查看详情" onPress={() => onSelect(target)} /> : null}
+      </Head>
+      <Json value={value} />
+    </View>
+  );
 }
 
 function Empty() {
@@ -155,16 +177,18 @@ function Kv({ rows }: { rows: Array<[string, ReactNode] | null> }) {
 
 // ---- the run's two ends -----------------------------------------------------------------
 
-function StartDrawer({ run, now, proc, runId }: DrawerProps) {
+function StartDrawer({ run, now, proc, runId, events }: DrawerProps) {
   const ui = useUi();
   const start = run.start;
   const caveats = caveatsOf(run);
   if (!start) return <Empty />;
+  const raw = events.find((event) => eventRecord(event)?.kind === "run.start");
   // As run.end counts them: calls that had an agent this time (one agent may serve several rounds).
   const agents = run.end?.cost?.agentCount ?? [...run.calls.values()].filter((call) => call.agentId !== null && !call.reused).length;
   return (
     <View style={{ gap: 16 }}>
       <Head title={start.flow.name} />
+      {start.affair ? <AffairLink affair={start.affair} /> : null}
       <Sec label="输入">
         <Box>
           <Value value={start.input} schema={start.flow.inputs} />
@@ -214,6 +238,10 @@ function StartDrawer({ run, now, proc, runId }: DrawerProps) {
           </Fact>
         </View>
       </Fold>
+      {raw !== undefined ? <Fold label="run.start 原文">
+        <View style={ui.styles.row}><CopyButton label="复制全文" text={JSON.stringify(raw, null, 2)} /></View>
+        <Json value={raw} />
+      </Fold> : null}
     </View>
   );
 }
@@ -285,10 +313,8 @@ function EndDrawer({ run, events, status, now, proc, staleMs }: DrawerProps) {
   // A stop the flow did not choose (an answer that never passed, a step with no record of whether it happened).
   const line = stopLine(run);
   const unknown = end.stop?.kind === "unknown";
-  const said = hero(run, status, now, { proc, staleMs }).title;
-  // What the top of the page already says is not said again.
-  const reason = end.stop?.reason && !said.includes(end.stop.reason) && end.summary !== end.stop.reason ? end.stop.reason : null;
-  const error = end.error && !said.includes(end.error.message) ? end.error : null;
+  const reason = end.stop?.reason;
+  const error = end.error;
   const costNotes = [cost?.partial ? cost.partial : null, hasUncountedCodex(run) && !cost?.partial?.includes("Codex") ? "Codex agent 的花费读出来是 0，没有计入" : null].filter(Boolean) as string[];
   return (
     <View style={{ gap: 16 }}>
@@ -335,13 +361,16 @@ function EndDrawer({ run, events, status, now, proc, staleMs }: DrawerProps) {
           <Block text={end.stop.reason} />
         </Fold>
       ) : null}
+      {run.wake ? <Text style={ui.styles.small}>{wakeLine(run.wake)}</Text> : null}
       {rawWake ? (
         <Fold label="wake 原文">
+          <View style={ui.styles.row}><CopyButton label="复制全文" text={JSON.stringify(rawWake, null, 2)} /></View>
           <Json value={rawWake} />
         </Fold>
       ) : null}
       {raw ? (
         <Fold label="run.end 原文">
+          <View style={ui.styles.row}><CopyButton label="复制全文" text={JSON.stringify(raw, null, 2)} /></View>
           <Json value={raw} />
         </Fold>
       ) : null}

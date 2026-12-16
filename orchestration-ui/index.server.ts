@@ -1,8 +1,8 @@
 import type { PaseoApi } from "@getpaseo/client";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { listFlowsRpc, listRunsRpc, readCardRpc, readRunRpc, statusRpc, RUN_ID, RUN_LIST_LIMIT, type CardsState } from "./shared/rpc";
+import { listFlowsRpc, listRunsRpc, readCardRpc, readRunRpc, resultSummaryRpc, statusRpc, RUN_ID, RUN_LIST_LIMIT, type CardsState } from "./shared/rpc";
 import { settingsDefinition, type Settings } from "./shared/settings";
-import { createCatalog } from "./server/catalog";
+import { createCatalog, getResultSummary } from "./server/catalog";
 import { flowRows } from "./server/flows";
 import { createCardFeed, readCard, startCardFeed } from "./server/cards";
 import { defaultHome, resolveLogDir } from "./server/logdir";
@@ -102,6 +102,13 @@ export default function contribute(server: PluginServerContext) {
       };
     }
     return { ...(await readRun(resolved.info.runsDir, runId, offset, { check: probe })), staleMs };
+  });
+
+  server.handle(resultSummaryRpc, async ({ runId }) => {
+    const { orchPath, logDir } = await current();
+    if (!orchPath.trim()) return { summary: null };
+    const resolved = await resolveLogDir({ override: logDir, env: process.env, home: defaultHome() });
+    return { summary: resolved.ok ? await getResultSummary(orchPath, resolved.info.logDir, runId) : null };
   });
 
   server.handle(readCardRpc, async ({ runId }) => {

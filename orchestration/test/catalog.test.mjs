@@ -98,3 +98,38 @@ test("catalog: `orch.mjs list` prints it as JSON, and takes no argument", async 
   assert.deepEqual(names, ["advisor", "again-smoke", "answer-smoke", "committee", "gate-smoke", "resume-smoke", "triage"]);
   await assert.rejects(exec(process.execPath, [orch, "list", "extra"], { env: { ...process.env, ORCH_CONFIG: config } }), (error) => error.code === 2);
 });
+
+test("summary: reads old events through the configured module and falls back without running the flow", async () => {
+  const orch = path.join(HERE, "..", "runtime", "orch.mjs");
+  const base = await tmp();
+  const dir = path.join(base, "flows");
+  const logDir = path.join(base, "logs");
+  const config = path.join(base, "config.json");
+  write(dir, "inventory.mjs", FLOW_SOURCE("inventory", `
+    export function summarizeRun(events) {
+      const end = events.at(-1);
+      if (end.value === "bad") throw new Error("summary unavailable");
+      return { conclusion: end.value };
+    }
+  `));
+  write(dir, "report.mjs", FLOW_SOURCE("report"));
+  writeFileSync(config, JSON.stringify({ flowsDirs: [dir] }));
+  const ask = async (runId) => JSON.parse((await exec(process.execPath, [orch, "summary", runId, `--log-dir=${logDir}`], {
+    env: { ...process.env, ORCH_CONFIG: config },
+  })).stdout);
+  const summary = { conclusion: "清点完成" };
+  for (const [runId, name, value, source, expected] of [
+    ["reader", "inventory", summary.conclusion, undefined, summary],
+    ["long-text", "inventory", "长".repeat(9000), undefined, { conclusion: "长".repeat(9000) }],
+    ["no-export", "report", "x", undefined, null],
+    ["throws", "inventory", "bad", undefined, null],
+    ["other-source", "inventory", "x", path.join(dir, "report.mjs"), null],
+  ]) {
+    write(path.join(logDir, "runs"), `${runId}.jsonl`, [
+      { runId, kind: "run.start", flow: { name }, source },
+      { runId, kind: "run.end", value },
+    ].map((event) => JSON.stringify(event) + "\n").join(""));
+    assert.deepEqual(await ask(runId), { summary: expected });
+  }
+  assert.deepEqual(await ask("missing"), { summary: null });
+});

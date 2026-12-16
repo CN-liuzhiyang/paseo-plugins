@@ -1,6 +1,7 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { runCardSchema } from "./card";
+import { summaryResponse } from "./result-summary";
 
 // What the surface asks the daemon side. The daemon only reads files; the app folds events
 // with shared/run.ts, the same code that summarizes a run for the list.
@@ -139,6 +140,12 @@ export const listFlowsRpc = defineRpc({
 });
 
 export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+export const resultSummaryRpc = defineRpc({
+  name: "orchestration-ui.runs.summary",
+  input: z.object({ runId: z.string().regex(RUN_ID) }),
+  output: summaryResponse,
+});
 
 export const readRunRpc = defineRpc({
   name: "orchestration-ui.runs.read",

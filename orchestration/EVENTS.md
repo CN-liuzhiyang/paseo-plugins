@@ -469,6 +469,16 @@ flow 调 `$.resumeWith(...)` 一次写一行（后加的事件，2026-10-31）�
 | `caveats` | string[] | 本次运行所有 caveat 的去重列表 |
 | `resume` | `{ flow, input, from, spends }` \| null | 这个运行没走到头时，flow 最后一次声明的续跑点（同上面 `resume` 事件）；没声明或收回了为 null。**`outcome` 是 `done` 时恒为 null**：完成了的运行没有可接的。后加的字段（2026-10-31），旧文件没有，读者按 null 处理 |
 
+## 结果摘要
+
+流程模块可额外导出 `summarizeRun(events)`，从同一次运行已写完的事件（含首尾）返回 JSON 对象或 `null`。函数可异步，按旧字段兼容，只根据事件计算，不执行流程或查询现况。
+`orch.mjs summary <runId> [--log-dir <dir>]` 输出 `{ summary }`。按运行记录的流程名在 `flows/` 和配置的 `flowsDirs` 里找模块，有记录来源时核对文件。缺日志、未结束、模块不可用、无导出或抛错时返回 `null`。事件格式照旧。
+
+- 必填 `conclusion` 是一句结论。可选 `contextLabel`、`contextTitle`、`statusDetail` 是运行标识、标题和补充状态。
+- `unfinished` 是事项数组，`delivered` 是 `{ title, items, sourceSeq? }`。事项形如 `{ label, path?, added?, removed?, detail?, sourceSeq? }`，`detail` 为纯文本，`sourceSeq` 指向本运行的来源事件。
+- `next` 形如 `{ title, before?, path?, after?, note?, scope? }`。`path` 是文字路径（字符串数组），`scope` 是 `{ title, lines, sourceSeq? }`。
+- 可用 `approvalNotes: [{ callId, label, note? }]` 给审批补充业务描述，`costLabel: { callIds, label }` 给费用范围命名。审批结果、等待和费用仍由读者从事件核算。费用范围仅在列出的调用与事件核算出的范围一致时采用。
+
 ## 接着跑
 
 一个没走到头的运行（`stopped`、`failed`、`timeout`，或没有 `run.end` 的 `lost`）能不能接着跑、怎么接，只看上面的 `run.end.resume`

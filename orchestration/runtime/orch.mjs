@@ -71,6 +71,7 @@ import { loadFlow, checkFlow } from "./flow.mjs";
 import { runFlow, jsonSafe, takeRunId, settleRefusal, GATE_ROLE } from "./run.mjs";
 import { resolveFlowFile, resolveTarget } from "./resolve.mjs";
 import { listFlows } from "./catalog.mjs";
+import { readResultSummary } from "./summary.mjs";
 import { logDir as configuredLogDir } from "./config.mjs";
 import { claimResumption, lineageOf, readResumePoint, ResumeRefused } from "./resume.mjs";
 import { Journal, JournalError, MAX_VALUE_BYTES, known } from "./journal.mjs";
@@ -94,6 +95,7 @@ const USAGE = [
   "  node runtime/orch.mjs settle <runId> <step> --done <json> | --not-done",
   "  node runtime/orch.mjs steps <runId>",
   "  node runtime/orch.mjs status <runId> [--spawned-at <ms>]",
+  "  node runtime/orch.mjs summary <runId> [--log-dir <dir>]",
   "  node runtime/orch.mjs check <flow.mjs | name>",
   "  node runtime/orch.mjs gate-carrier",
   "  node runtime/orch.mjs list",
@@ -565,7 +567,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
   }
 
-  if (!["run", "check", "resume", "settle", "steps", "status"].includes(command) || !target) {
+  if (!["run", "check", "resume", "settle", "steps", "status", "summary"].includes(command) || !target) {
     console.error(USAGE);
     process.exit(2);
   }
@@ -580,6 +582,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (command === "steps") {
       if (rest.length > 0) throw new UsageError(`steps takes only the run id, got ${rest.join(" ")}`);
       print(listSteps(target));
+      process.exit(0);
+    }
+    if (command === "summary") {
+      const { values } = parseArgs({ args: rest, options: { "log-dir": { type: "string" } }, strict: true });
+      const result = { summary: await readResultSummary(target, { logDir: values["log-dir"] }) };
+      await new Promise((resolve, reject) => {
+        process.stdout.write(`${JSON.stringify(result)}\n`, (error) => error ? reject(error) : resolve());
+      });
       process.exit(0);
     }
     if (command === "status") {

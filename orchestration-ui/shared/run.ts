@@ -74,6 +74,11 @@ export interface RunWorkspace {
 /** Why a run stopped: the flow said so, an answer never passed its check, or a step that cannot be taken back left no result. */
 export type StopKind = "flow" | "check" | "unknown";
 
+export interface ResumeHint {
+  from: string | null;
+  spends: string | null;
+}
+
 export interface RunEnd {
   at: string;
   outcome: Outcome;
@@ -86,6 +91,7 @@ export interface RunEnd {
   caveats: string[];
   /** Newer runtimes: the flow's own one-line result. */
   summary: string | null;
+  resume: ResumeHint | null;
 }
 
 export interface AskInfo {
@@ -233,6 +239,7 @@ export interface Caveat {
 }
 
 export interface RunState {
+  resume: ResumeHint | null;
   runId: string | null;
   start: RunStart | null;
   startedAt: string | null;
@@ -263,6 +270,7 @@ const MAX_PROBLEMS = 50;
 
 export function createRun(): RunState {
   return {
+    resume: null,
     runId: null,
     start: null,
     startedAt: null,
@@ -664,7 +672,7 @@ export function applyEvent(run: RunState, raw: unknown): void {
       return;
     }
     case "resume":
-      // Where the run could be carried on from; the flow list and the card do not use it.
+      run.resume = raw.cleared === true ? null : { from: str(raw.from), spends: str(raw.spends) };
       return;
     case "run.end": {
       if (run.end) problem(run, "run.end 出现了两次，以后一次为准");
@@ -689,6 +697,7 @@ export function applyEvent(run: RunState, raw: unknown): void {
         cost,
         caveats: Array.isArray(raw.caveats) ? raw.caveats.filter((c): c is string => typeof c === "string") : [],
         summary: str(raw.summary),
+        resume: isObj(raw.resume) ? { from: str(raw.resume.from), spends: str(raw.resume.spends) } : null,
       };
       return;
     }

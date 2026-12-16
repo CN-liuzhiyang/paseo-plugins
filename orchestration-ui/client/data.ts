@@ -1,7 +1,8 @@
 import type { RpcOutput } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useEffect, useState } from "react";
-import { listFlowsRpc, listRunsRpc, readRunRpc, RUN_LIST_LIMIT } from "../shared/rpc";
+import { listFlowsRpc, listRunsRpc, readRunRpc, resultSummaryRpc, RUN_LIST_LIMIT } from "../shared/rpc";
+import { readSummaryResponse, type ResultSummary } from "../shared/result-summary";
 import { createRun, foldEvents, runStatus, type ProcessCheck, type RunState } from "../shared/run";
 
 // Polling. The list refreshes every few seconds. A run is read incrementally from the byte
@@ -121,6 +122,25 @@ export function useRun(runId: string): RunSnapshot {
     };
   }, [runId, read]);
   return snapshot;
+}
+
+export function useResultSummary(runId: string, ended: boolean): ResultSummary | null {
+  const read = useRpc(resultSummaryRpc);
+  const [state, setState] = useState<{ runId: string; summary: ResultSummary | null } | null>(null);
+  useEffect(() => {
+    if (!ended) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const value = await read({ runId });
+        if (!cancelled) setState({ runId, summary: readSummaryResponse(value) });
+      } catch {
+        if (!cancelled) setState({ runId, summary: null });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [runId, ended, read]);
+  return ended && state?.runId === runId ? state.summary : null;
 }
 
 /** The current time, ticking while `active`. */

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { z } from "zod";
 import { flowRow } from "../shared/rpc";
+import { readSummaryResponse } from "../shared/result-summary";
 
 // The flows that exist, asked of the runtime: `orch.mjs list` prints them as JSON (orchestration/runtime/catalog.mjs).
 // It runs in the daemon's own node (this process is a fork of it; with ELECTRON_RUN_AS_NODE set, an app's binary is
@@ -39,6 +40,17 @@ export type Catalog = { ok: true; flows: CatalogEntry[] } | { ok: false; detail:
 
 const TIMEOUT_MS = 30_000;
 const FRESH_MS = 10_000;
+
+export async function getResultSummary(orchPath: string, logDir: string, runId: string, exec: Exec = nodeExec) {
+  const target = orchPath.trim();
+  if (!target) return null;
+  try {
+    const ran = await exec(process.execPath, [target, "summary", runId, `--log-dir=${logDir}`], TIMEOUT_MS);
+    return ran.code === 0 && !ran.failure ? readSummaryResponse(JSON.parse(ran.stdout)) : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * What `orch.mjs list` says, remembered for a few seconds: the page asks every few seconds, and listing imports
