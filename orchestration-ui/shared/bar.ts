@@ -3,22 +3,22 @@
 // same RunCard, so a run says the same thing in both. Pure; nothing here reads a clock but the
 // `now` it is handed.
 
-import type { RunCard } from "./card";
+import { STOP_REASON, type RunCard } from "./card";
 import { fixingText } from "./fixes";
 import { formatBrief, formatCost } from "./format";
 import type { Tone } from "./graph";
 import type { RunSummary } from "./rpc";
 
-export type BarGroup = "waiting" | "running" | "stopped" | "done";
+export type BarGroup = "waiting" | "running" | "stopped" | "failed" | "done";
 
 /** The order the bar lists groups in: what needs a person first. */
-export const BAR_ORDER: readonly BarGroup[] = ["waiting", "running", "stopped", "done"];
+export const BAR_ORDER: readonly BarGroup[] = ["waiting", "running", "stopped", "failed", "done"];
 
-export const BAR_TITLE: Record<BarGroup, string> = { waiting: "等你", running: "在跑", stopped: "停了", done: "完成" };
+export const BAR_TITLE: Record<BarGroup, string> = { waiting: "等你批准", running: "在跑", stopped: "停了", failed: "出错了", done: "完成" };
 
 /** Characters a status sentence may take, not counting the flow's name. */
 export const CARD_SENTENCE_MAX = 30;
-export const ROW_SENTENCE_MAX = 20;
+export const ROW_SENTENCE_MAX = CARD_SENTENCE_MAX;
 /** The input that tells a run from its siblings is cut to this many characters in a name. */
 export const NAME_LABEL_MAX = 16;
 
@@ -33,7 +33,7 @@ export function groupOf(card: Grouped): BarGroup {
   if (card.gate) return "waiting";
   if (card.status === "running" || card.status === "starting") return "running";
   if (card.status === "done") return "done";
-  return "stopped";
+  return card.status === "stopped" ? "stopped" : "failed";
 }
 
 /** `max` characters (code points), the last one an ellipsis when something was cut. */
@@ -89,8 +89,9 @@ function join(left: string, right: string | null, max: number): string {
 
 /** A run in progress: the answer being sent back, else the phase it is in and for how long. */
 function runningSentence(card: RunCard, now: number, max: number): string {
-  if (card.fixing) return join(card.fixing.title, fixingText(card.fixing), max);
-  return clip([stageOf(card) ?? "运行中", sinceNow(card.startedAt, now)].filter(Boolean).join(" · "), max);
+  if (card.fixing) return join(`在跑：${card.fixing.title}`, fixingText(card.fixing), max);
+  const stage = stageOf(card);
+  return clip([stage ? `在跑：${stage}` : "在跑", sinceNow(card.startedAt, now)].filter(Boolean).join(" · "), max);
 }
 
 /** The sentence after the flow's name on the conversation's card. */
@@ -101,27 +102,15 @@ export function cardSentence(card: RunCard, now: number): string {
     case "running":
       return runningSentence(card, now, CARD_SENTENCE_MAX);
     case "done":
-      return join(card.title, cost(card), CARD_SENTENCE_MAX);
+      return join(card.title === "完成" ? "完成" : `完成：${card.title}`, cost(card), CARD_SENTENCE_MAX);
     case "stopped":
-      return clip(card.status === "stopped" ? `停了：${card.title}` : trouble(card), CARD_SENTENCE_MAX);
+      return clip(`停了：${card.title}`, CARD_SENTENCE_MAX);
+    case "failed":
+      return clip(trouble(card), CARD_SENTENCE_MAX);
   }
 }
 
-/** The sentence under the flow's name in a bar row (or after it, on the page, with more room); the group heading has already said waiting, stopped or done. */
-export function rowSentence(card: RunCard, now: number, max: number = ROW_SENTENCE_MAX): string {
-  switch (groupOf(card)) {
-    case "waiting": {
-      const waited = sinceNow(card.gate!.since, now);
-      return join(card.gate!.title, waited === null ? null : `等了 ${waited}`, max);
-    }
-    case "running":
-      return runningSentence(card, now, max);
-    case "done":
-      return join(card.title, cost(card), max);
-    case "stopped":
-      return clip(trouble(card), max);
-  }
-}
+export const rowSentence = cardSentence;
 
 /** The icon and color in front of a line. */
 export function markOf(card: RunCard): { icon: string; tone: Tone } {
@@ -133,9 +122,8 @@ export function markOf(card: RunCard): { icon: string; tone: Tone } {
       return { icon: "CircleStop", tone: "warning" };
     case "failed":
     case "timeout":
-      return { icon: "CircleX", tone: "danger" };
     case "lost":
-      return { icon: "Unplug", tone: "danger" };
+      return { icon: "CircleX", tone: "danger" };
     default:
       return { icon: "Loader", tone: "accent" };
   }
@@ -143,8 +131,7 @@ export function markOf(card: RunCard): { icon: string; tone: Tone } {
 
 /** The one word for where a run is, for the head of an opened run: what the group says, but an error is an error. */
 export function stateWord(card: RunCard): string {
-  const group = groupOf(card);
-  return group === "stopped" && card.status !== "stopped" ? "出错了" : BAR_TITLE[group];
+  return BAR_TITLE[groupOf(card)];
 }
 
 /**
@@ -156,21 +143,13 @@ export function cardButton(card: RunCard): { label: string; select: string } | n
     case "waiting":
       return { label: "去批准", select: card.gate!.callId };
     case "stopped":
-      return { label: "看原因", select: card.focus };
+    case "failed":
+      return { label: "看原因", select: STOP_REASON };
     case "running":
       return { label: "在旁边看", select: card.focus };
     case "done":
       return null;
   }
-}
-
-export type RowAction = { kind: "approve"; agentId: string } | { kind: "affair" } | null;
-
-/** The one button on a bar row: approve what waits, or go to the affair that has to act on a stop. */
-export function rowAction(card: RunCard, affairLink: boolean): RowAction {
-  const group = groupOf(card);
-  if (group === "waiting") return card.gate!.carrierAgentId ? { kind: "approve", agentId: card.gate!.carrierAgentId } : null;
-  return group === "stopped" && affairLink ? { kind: "affair" } : null;
 }
 
 // ---- which runs, in which groups ---------------------------------------------------------
@@ -208,7 +187,7 @@ export function barRows(mine: readonly RunSummary[], superseded: ReadonlySet<str
     const lastAt = Date.parse(card.endedAt ?? card.lastEventAt ?? card.startedAt ?? "");
     const age = Number.isFinite(lastAt) ? now - lastAt : 0;
     if (group === "done" && age > DONE_WINDOW_MS) continue;
-    if (group === "stopped" && age > STOPPED_WINDOW_MS) continue;
+    if ((group === "stopped" || group === "failed") && age > STOPPED_WINDOW_MS) continue;
     rows.push({ run, card, group });
   }
   const startedAt = (row: BarRun) => Date.parse(row.card.startedAt ?? "") || 0;

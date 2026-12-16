@@ -11,6 +11,7 @@ import { runCost, openCalls, processGone, type ProcessCheck, type RunState, type
 
 export const CARD_KIND = "run-card";
 export const CARD_VERSION = 1;
+export const STOP_REASON = "@reason";
 
 const tone = z.enum(["neutral", "accent", "success", "warning", "danger"]);
 const status = z.enum(["done", "stopped", "failed", "timeout", "running", "lost", "starting"]);
@@ -101,7 +102,7 @@ export function cardOf(
     costNote = null;
   }
   const live = status === "running" || status === "starting";
-  const gateCall = live ? openCalls(run).find((call) => call.type === "gate") : undefined;
+  const gateCall = live && top.needsYou ? run.calls.get(top.select) : undefined;
   const fixingCall = live ? openCalls(run).find((call) => fixingOf(call) !== null) : undefined;
   return {
     runId,

@@ -12,6 +12,7 @@ import {
   gateVerdict,
   ms,
   openCalls,
+  pendingGateCalls,
   phaseTitle,
   type CallState,
   type PhaseDecl,
@@ -502,7 +503,8 @@ export function hero(
     return { tone: "neutral", kicker: "启动中", title: "文件已创建，第一条事件还没写完", subtitle: null, action: null, select: START, needsYou: false };
   }
   if (status === "running" || status === "starting") {
-    const gate = open.find((call) => call.type === "gate");
+    const gates = pendingGateCalls(run, status, now);
+    const gate = gates.find((call) => call.agentId) ?? gates[0];
     if (gate) {
       const waited = ms(gate.startedAt);
       const others = open.filter((call) => call !== gate);

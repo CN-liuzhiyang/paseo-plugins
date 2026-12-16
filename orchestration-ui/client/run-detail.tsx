@@ -2,8 +2,10 @@ import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/react-native";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { reusedLead } from "../shared/detail";
+import { cardSentence, markOf } from "../shared/bar";
+import { cardOf, STOP_REASON } from "../shared/card";
 import { buildGraph, END, hero, inputLabel, START } from "../shared/graph";
-import { runStatus, type RunStatus } from "../shared/run";
+import { runStatus } from "../shared/run";
 import { useNow, useResultSummary, useRun, useRunHistory, type RunSnapshot } from "./data";
 import { Drawer } from "./drawer";
 import { eventRecord, EventsView } from "./events-view";
@@ -15,14 +17,13 @@ import { Banner, LinkButton, ProvideUi, useUi } from "./ui";
 
 type Tab = "graph" | "timeline" | "events";
 
-function endTime(at: string, status: RunStatus) {
+function endTime(at: string) {
   const date = new Date(at);
   if (!Number.isFinite(date.valueOf())) return "时间未知";
   const formatted = new Intl.DateTimeFormat("zh-CN", {
     month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).format(date);
-  const label = status === "stopped" ? "停止时回放" : status === "done" ? "完成" : "结束";
-  return `${formatted} ${label}`;
+  return formatted;
 }
 
 export function RunDetail({
@@ -46,16 +47,19 @@ export function RunDetail({
   const now = useNow(snap.polling);
   const status = runStatus(run, now, snap.staleMs, snap.process);
   const [tab, setTab] = useState<Tab | null>(null);
-  const [picked, setPicked] = useState(initialSelect);
-  const [drawerOpen, setDrawerOpen] = useState(initialSelect !== null);
+  const [picked, setPicked] = useState(initialSelect === STOP_REASON ? null : initialSelect);
+  const [drawerOpen, setDrawerOpen] = useState(initialSelect !== null && initialSelect !== STOP_REASON);
   const [eventIndex, setEventIndex] = useState<number | null>(null);
   const [legend, setLegend] = useState(false);
   const [containerWidth, setContainerWidth] = useState(1200);
   const scroll = useRef<NativeScrollView>(null);
   const evidenceTop = useRef(0);
   const scrollToEvidence = useRef(false);
+  const focusReason = useRef(initialSelect === STOP_REASON);
   const compact = ui.compact || containerWidth < 860;
   const top = run.start ? hero(run, status, now, { proc: snap.process, staleMs: snap.staleMs }) : null;
+  const card = cardOf(runId, run, status, now, { proc: snap.process });
+  const mark = card ? markOf(card) : null;
   const selected = picked ?? top?.select ?? START;
   const needGraph = drawerOpen || tab === "graph" || tab === "timeline";
   // The run is folded in place; version is what says it changed.
@@ -91,7 +95,7 @@ export function RunDetail({
 
   const contextLabel = summary?.contextLabel ?? (run.start?.affair ? null : run.start?.flow.name ?? runId);
   const contextTitle = summary?.contextTitle ?? run.start?.affair?.label ?? inputLabel(run.start);
-  const timestamp = run.end ? endTime(run.end.at, status) : null;
+  const timestamp = run.end ? endTime(run.end.at) : null;
   const entries: Array<{ tab: Tab; label: string; icon: string; count: string }> = [
     { tab: "graph", label: "流程图", icon: "GitBranch", count: `${run.start?.flow.phases.length ?? 0} 个预设阶段` },
     { tab: "timeline", label: "时间线", icon: "List", count: `${[...run.calls.values()].filter((call) => call.startedAt).length} 次调用` },
@@ -129,7 +133,19 @@ export function RunDetail({
             {ready ? (
               <>
                 {contextTitle ? <Text style={[ui.styles.text, { fontSize: compact ? 16 : 17, lineHeight: 23 }]} selectable>{contextTitle}</Text> : null}
-                <RunOverview run={run} status={status} now={now} top={top} summary={summary} compact={compact} onSource={selectSource} onSelect={select} />
+                {card && mark ? (
+                  <View style={[ui.styles.row, { gap: 6 }]}>
+                    <Icon name={mark.icon} size={14} color={ui.tone(mark.tone)} />
+                    <Text style={[ui.styles.small, { color: ui.tone(mark.tone) }]}>{cardSentence(card, now)}</Text>
+                  </View>
+                ) : null}
+                <View style={{ gap: compact ? 13 : 16 }} onLayout={(event) => {
+                  if (!focusReason.current) return;
+                  focusReason.current = false;
+                  scroll.current?.scrollTo({ y: Math.max(0, event.nativeEvent.layout.y - 35), animated: false });
+                }}>
+                  <RunOverview run={run} status={status} now={now} top={top} card={card} summary={summary} compact={compact} onSource={selectSource} onSelect={select} />
+                </View>
                 {history ? <RunHistory history={history} runId={runId} run={run} status={status} now={now} onOpenRun={onOpenRun} /> : null}
                 <View
                   style={{ borderTopWidth: 1, borderTopColor: c.border, paddingTop: 13, marginTop: compact ? 2 : 14, gap: 12 }}

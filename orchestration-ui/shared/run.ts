@@ -9,6 +9,7 @@ import { affairOf, type Affair } from "./affair";
 import { parseDuration, staleAfterMs as sharedStaleAfterMs } from "./liveness.mjs";
 
 export type Outcome = "done" | "stopped" | "failed" | "timeout";
+export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /**
  * `running` and `lost` are both "no run.end": which one depends on how long the file has been
  * quiet (see staleAfterMs). `starting` is a file whose first line is not complete yet.
@@ -92,6 +93,7 @@ export interface RunEnd {
   /** Newer runtimes: the flow's own one-line result. */
   summary: string | null;
   resume: ResumeHint | null;
+  resumeRecorded?: boolean;
 }
 
 export interface AskInfo {
@@ -698,6 +700,7 @@ export function applyEvent(run: RunState, raw: unknown): void {
         caveats: Array.isArray(raw.caveats) ? raw.caveats.filter((c): c is string => typeof c === "string") : [],
         summary: str(raw.summary),
         resume: isObj(raw.resume) ? { from: str(raw.resume.from), spends: str(raw.resume.spends) } : null,
+        resumeRecorded: Object.hasOwn(raw, "resume"),
       };
       return;
     }
@@ -726,6 +729,16 @@ export { parseDuration, STALE_GRACE_MS } from "./liveness.mjs";
 
 export function openCalls(run: RunState): CallState[] {
   return run.callOrder.map((id) => run.calls.get(id)!).filter((call) => call.startedAt !== null && call.end === null);
+}
+
+export function pendingGateCalls(run: RunState, status: RunStatus, now: number) {
+  if (status !== "running" && status !== "starting") return [];
+  return openCalls(run).filter((call) => {
+    if (call.type !== "gate" || call.reused) return false;
+    const started = ms(call.startedAt);
+    const timeout = parseDuration(call.gate?.timeout ?? null);
+    return started === null || timeout === null || now < started + timeout;
+  });
 }
 
 /**

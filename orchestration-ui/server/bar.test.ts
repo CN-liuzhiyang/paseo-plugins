@@ -18,12 +18,11 @@ import {
   NAME_LABEL_MAX,
   nameOf,
   inWorkspace,
-  rowAction,
   rowSentence,
   supersededRuns,
   type BarGroup,
 } from "../shared/bar";
-import { cardOf, type RunCard } from "../shared/card";
+import { cardOf, STOP_REASON, type RunCard } from "../shared/card";
 import type { RunSummary } from "../shared/rpc";
 import { foldEvents, runStatus } from "../shared/run";
 import { compactStages, stageRows, type StageRow } from "../shared/stages";
@@ -85,13 +84,14 @@ test("groups: what needs you, then what runs, then what stopped; the finished la
   const groups = barGroups(rows);
   assert.deepEqual(
     groups.map((entry) => entry.group),
-    ["waiting", "running", "stopped", "done"],
+    ["waiting", "running", "stopped", "failed", "done"],
   );
   assert.deepEqual(
     groups.map((entry) => entry.group),
     BAR_ORDER.filter((group) => groups.some((entry) => entry.group === group)),
   );
-  assert.equal(groups.find((entry) => entry.group === "stopped")?.rows.length, 2, "a stop and a failure are both 停了");
+  assert.equal(groups.find((entry) => entry.group === "stopped")?.rows.length, 1);
+  assert.equal(groups.find((entry) => entry.group === "failed")?.rows.length, 1);
   assert.deepEqual(
     barGroups(rows.filter((row) => row.group === "done")).map((entry) => entry.group),
     ["done"],
@@ -102,10 +102,10 @@ test("groups: what needs you, then what runs, then what stopped; the finished la
   assert.deepEqual([...stopped].sort().reverse(), stopped);
 });
 
-test("a run that is lost is in the stopped group and says it went wrong", () => {
+test("a run that is lost is in the failed group and says it went wrong", () => {
   const lost = summary("survey-unfinished", { now: T });
   assert.equal(lost.status, "lost");
-  assert.equal(groupOf(lost.card!), "stopped");
+  assert.equal(groupOf(lost.card!), "failed");
   assert.match(rowSentence(lost.card!, T), /^出错了/);
   assert.match(cardSentence(lost.card!, T), /^出错了/);
 });
@@ -157,23 +157,19 @@ test("one workspace event per workspace, and one without an id is a problem, not
   assert.ok(run.problems.some((text) => text.includes("workspaceId")));
 });
 
-test("buttons: the card and the row each have at most one, and only a gate or a stop is worth one", () => {
+test("card actions identify the pending call, stopped reason, or ongoing flow", () => {
   const waiting = summary("docfix-waiting", { now: Date.parse("2026-09-24T06:03:58.000Z") }).card!;
   assert.equal(groupOf(waiting), "waiting");
-  assert.deepEqual(rowAction(waiting, false), { kind: "approve", agentId: "dd44ee55-ff66-4a77-8b88-cc9900112204" });
   assert.equal(cardButton(waiting)?.select, waiting.gate!.callId);
-  assert.equal(rowAction({ ...waiting, gate: { ...waiting.gate!, carrierAgentId: null } }, true), null, "a gate nobody carries cannot be opened");
 
   const stopped = summary("hotfix-stopped").card!;
   assert.equal(groupOf(stopped), "stopped");
-  assert.deepEqual(rowAction(stopped, true), { kind: "affair" });
-  assert.equal(rowAction(stopped, false), null, "no page to go to, no button");
+  assert.deepEqual(cardButton(stopped), { label: "看原因", select: STOP_REASON });
 
   const running = summary("survey-unfinished", { now: Date.parse("2026-09-24T03:10:33.000Z") }).card!;
   assert.equal(groupOf(running), "running");
   const done = summary("committee-done").card!;
   assert.equal(groupOf(done), "done");
-  for (const card of [running, done]) assert.equal(rowAction(card, true), null);
   assert.equal(cardButton(running)?.select, running.focus);
   assert.equal(cardButton(done), null, "a finished run has nothing to do; its line still opens it");
   // Where there is a button on the card the labels tell the groups apart.
@@ -190,6 +186,7 @@ test("one line: the sentence after the flow's name stays inside its budget, what
     }
     assert.ok([...cardSentence(card, now)].length <= CARD_SENTENCE_MAX, `${name}: ${cardSentence(card, now)}`);
     assert.ok([...rowSentence(card, now)].length <= ROW_SENTENCE_MAX, `${name}: ${rowSentence(card, now)}`);
+    assert.equal(rowSentence(card, now), cardSentence(card, now));
   }
 });
 
@@ -300,5 +297,5 @@ test("the word for where a run is: an error is not a stop", () => {
   assert.equal(stateWord({ ...base, status: "stopped" }), "停了");
   for (const status of ["failed", "timeout", "lost"] as const) assert.equal(stateWord({ ...base, status }), "出错了");
   assert.equal(stateWord(base), "完成");
-  assert.equal(stateWord(summary("docfix-waiting", { now: Date.parse("2026-09-24T06:03:58.000Z") }).card!), "等你");
+  assert.equal(stateWord(summary("docfix-waiting", { now: Date.parse("2026-09-24T06:03:58.000Z") }).card!), "等你批准");
 });

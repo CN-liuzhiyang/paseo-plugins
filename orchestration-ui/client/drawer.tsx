@@ -23,6 +23,7 @@ import {
   hasUncountedCodex,
   ms,
   phaseTitle,
+  pendingGateCalls,
   type CallState,
   type Fix,
   processGone,
@@ -32,6 +33,7 @@ import {
 } from "../shared/run";
 import { GATE_TONE, KIND_LOOK, NODE_LOOK, VISIT_LOOK } from "./looks";
 import { AffairLink } from "./affair";
+import { ApprovalButton } from "./approval";
 import { eventRecord } from "./events-view";
 import { Json, Value } from "./value";
 import { AgentRef, Badge, Block, CopyButton, Fact, Fold, LinkButton, OpenAgent, useUi, type Tone } from "./ui";
@@ -495,7 +497,7 @@ function GroupDrawer({ run, status, calls }: DrawerProps & { calls: CallState[] 
 
 // ---- one call ---------------------------------------------------------------------------
 
-function CallDrawer({ run, status, graph, call, onSelect }: DrawerProps & { call: CallState }) {
+function CallDrawer({ run, runId, now, status, graph, call, onSelect }: DrawerProps & { call: CallState }) {
   const ui = useUi();
   const state = nodeState(call, status);
   const remote = run.start?.host != null;
@@ -532,7 +534,7 @@ function CallDrawer({ run, status, graph, call, onSelect }: DrawerProps & { call
         <Text style={ui.styles.muted}>这次没有重新做，用的是上一段跑出来的结果。</Text>
       ) : null}
       {call.type === "gate" ? (
-        <GateBody call={call} state={state} remote={remote} />
+        <GateBody runId={runId} call={call} state={state} remote={remote} pending={pendingGateCalls(run, status, now).includes(call)} />
       ) : call.type === "ask" ? (
         <AskBody run={run} call={call} state={state} status={status} took={took} remote={remote} onSelect={onSelect} />
       ) : (
@@ -741,20 +743,22 @@ function AskBody({
   );
 }
 
-function GateBody({ call, state, remote }: { call: CallState; state: ReturnType<typeof nodeState>; remote: boolean }) {
+function GateBody({ runId, call, state, remote, pending }: {
+  runId: string; call: CallState; state: ReturnType<typeof nodeState>; remote: boolean; pending: boolean;
+}) {
   const ui = useUi();
   const gate = call.gate;
   const verdict = gateVerdict(call);
   return (
     <>
-      {state === "waiting" ? (
+      {pending ? (
         <Box tone="warning">
           <Text style={ui.styles.text}>
             <Text style={{ fontWeight: "700" }}>要你批：</Text>到 Paseo 的批准卡片上批或拒，这里只能看。
           </Text>
           {gate?.timeout ? <Text style={ui.styles.small}>{gate.timeout} 内不批就按拒绝算。</Text> : null}
-          {call.agentId ? (
-            <OpenAgent agentId={call.agentId} remote={remote} label="去批准" primary wide />
+          {call.agentId && !remote ? (
+            <ApprovalButton runId={runId} callId={call.callId} wide />
           ) : (
             <Text style={ui.styles.small}>批准的卡片还没起来。</Text>
           )}

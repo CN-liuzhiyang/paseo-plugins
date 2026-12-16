@@ -10,9 +10,6 @@ export const PAGE_DONE_DAYS = 3;
 /** A run that stopped or failed stays up front this long, unless a later run carried it on. */
 export const PAGE_STOPPED_DAYS = 7;
 
-/** Characters a run's sentence may take on the page: the bar's row has 20, a line this wide has room for more. */
-export const PAGE_SENTENCE_MAX = 40;
-
 const DAY = 24 * 60 * 60_000;
 
 export interface PageGroup {
@@ -43,7 +40,7 @@ export function pageRuns(runs: readonly RunSummary[], now: number): PageRuns {
     }
     const group = groupOf(card);
     const age = lastAt(run) === 0 ? 0 : now - lastAt(run);
-    if ((group === "done" && age > PAGE_DONE_DAYS * DAY) || (group === "stopped" && age > PAGE_STOPPED_DAYS * DAY)) older.push(run);
+    if ((group === "done" && age > PAGE_DONE_DAYS * DAY) || ((group === "stopped" || group === "failed") && age > PAGE_STOPPED_DAYS * DAY)) older.push(run);
     else front.push({ group, run });
   }
   const newest = (a: RunSummary, b: RunSummary) => (Date.parse(b.startedAt ?? "") || 0) - (Date.parse(a.startedAt ?? "") || 0);

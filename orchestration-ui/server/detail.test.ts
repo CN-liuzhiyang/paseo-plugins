@@ -89,7 +89,7 @@ const summary = (runId: string, over: Partial<RunSummary>, status: "done" | "sto
   };
 };
 
-test("the 流程 page: the bar's four groups; old, carried-on and unreadable runs are folded under 更早的", () => {
+test("the 流程 page uses the bar's groups and folds old, carried-on and unreadable runs under 更早的", () => {
   const day = 24 * 60 * 60_000;
   const at = (ago: number) => new Date(NOW - ago).toISOString();
   const gated = summary("gated", { startedAt: at(60_000) }, "running");
@@ -106,7 +106,7 @@ test("the 流程 page: the bar's four groups; old, carried-on and unreadable run
   ];
   const page = pageRuns(runs, NOW);
   assert.deepEqual(page.groups.map((g) => [g.title, g.runs.map((r) => r.runId)]), [
-    ["等你", ["gated"]],
+    ["等你批准", ["gated"]],
     ["在跑", ["live"]],
     ["停了", ["carrier", "stopped"]],
     ["完成", ["done-new"]],

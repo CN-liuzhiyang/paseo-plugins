@@ -3,11 +3,12 @@ import { Icon } from "@getpaseo/plugin/client/react-native";
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { cardButton, cardSentence, markOf, nameOf, nameParts } from "../shared/bar";
-import { isOver, type RunCard } from "../shared/card";
+import { isOver, STOP_REASON, type RunCard } from "../shared/card";
 import { formatTime } from "../shared/format";
 import { readCardRpc } from "../shared/rpc";
 import { ms } from "../shared/run";
 import { useNow } from "./data";
+import { ApprovalButton } from "./approval";
 import { Button, UiProvider, useUi } from "./ui";
 
 // The card in the conversation that started a run: one line. Which flow on what input, the one
@@ -65,7 +66,11 @@ function useLiveCard(initial: RunCard): Freshness {
   return { card, failed };
 }
 
-function Card({ initial, agentId, openRun }: { initial: RunCard; agentId: string; openRun: OpenRun }) {
+type OpenConversation = (agentId: string, runId: string) => void;
+
+function Card({ initial, agentId, openRun, openConversation }: {
+  initial: RunCard; agentId: string; openRun: OpenRun; openConversation: OpenConversation;
+}) {
   const ui = useUi();
   const c = ui.theme.colors;
   const { card, failed } = useLiveCard(initial);
@@ -78,12 +83,10 @@ function Card({ initial, agentId, openRun }: { initial: RunCard; agentId: string
   const name = nameOf(card);
   const parts = nameParts(card);
   const sentence = cardSentence(card, now);
-  const open = () => openRun({ runId: card.runId, workspaceId, select: button?.select ?? card.focus, aside: !ui.compact });
+  const target = button?.select ?? card.focus;
+  const open = () => openRun({ runId: card.runId, workspaceId, select: target, aside: !ui.compact && target !== STOP_REASON });
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`流程 ${name}：${sentence}`}
-      onPress={open}
+    <View
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -99,27 +102,29 @@ function Card({ initial, agentId, openRun }: { initial: RunCard; agentId: string
         marginVertical: 4,
       }}
     >
-      <Icon name={mark.icon} size={14} color={tone} />
-      <Text style={[ui.styles.muted, { flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18 }]} numberOfLines={ui.compact ? 2 : 1}>
-        <Text style={{ color: c.foreground, fontWeight: "600" }}>{parts.flow}</Text>
-        {parts.label ? ` ${parts.label}` : ""}
-        {` · ${sentence}`}
-        {failed && live ? <Text style={ui.styles.small}>{` · ${formatTime(card.evaluatedAt, now)} 的状态`}</Text> : null}
-      </Text>
-      {button ? (
-        <View>
-          <Button small primary={card.gate !== null} label={button.label} onPress={open} />
-        </View>
-      ) : null}
-    </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={`流程 ${name}：${sentence}`} onPress={open}
+        style={{ flex: 1, minWidth: 0, flexDirection: "row", gap: 8, alignItems: "center" }}>
+        <Icon name={mark.icon} size={14} color={tone} />
+        <Text style={[ui.styles.muted, { flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18 }]} numberOfLines={ui.compact ? 2 : 1}>
+          <Text style={{ color: c.foreground, fontWeight: "600" }}>{parts.flow}</Text>
+          {parts.label ? ` ${parts.label}` : ""}
+          {` · ${sentence}`}
+          {failed && live ? <Text style={ui.styles.small}>{` · ${formatTime(card.evaluatedAt, now)} 的状态`}</Text> : null}
+        </Text>
+      </Pressable>
+      {card.gate ? (!card.remote && card.gate.carrierAgentId ? (
+        <ApprovalButton small runId={card.runId} callId={card.gate.callId} openConversation={openConversation} />
+      ) : null)
+        : button ? <Button small label={button.label} onPress={open} /> : null}
+    </View>
   );
 }
 
-export function makeRunCard(openRun: OpenRun) {
+export function makeRunCard(openRun: OpenRun, openConversation: OpenConversation) {
   return function RunCardItem(props: PluginTimelineItemProps<RunCard>) {
     return (
       <UiProvider props={props}>
-        <Card initial={props.item.data} agentId={props.agentId} openRun={openRun} />
+        <Card initial={props.item.data} agentId={props.agentId} openRun={openRun} openConversation={openConversation} />
       </UiProvider>
     );
   };

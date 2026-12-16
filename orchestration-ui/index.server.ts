@@ -1,12 +1,13 @@
 import type { PaseoApi } from "@getpaseo/client";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { listFlowsRpc, listRunsRpc, readCardRpc, readRunRpc, resultSummaryRpc, runHistoryRpc, statusRpc, RUN_ID, RUN_LIST_LIMIT, type CardsState } from "./shared/rpc";
+import { approvalConversationRpc, listFlowsRpc, listRunsRpc, readCardRpc, readRunRpc, resultSummaryRpc, runHistoryRpc, statusRpc, RUN_ID, RUN_LIST_LIMIT, type CardsState } from "./shared/rpc";
 import { settingsDefinition, type Settings } from "./shared/settings";
 import { createCatalog, getResultSummary } from "./server/catalog";
 import { flowRows } from "./server/flows";
 import { createCardFeed, readCard, startCardFeed } from "./server/cards";
 import { defaultHome, resolveLogDir } from "./server/logdir";
 import { createRunIndex, readRun } from "./server/runs";
+import { approvalConversation } from "./server/approval";
 
 // Read-only toward the runs: this side lists and reads <logDir>/runs/*.jsonl and nothing else.
 // It starts no runs, answers no gates, and writes no files. The one thing it writes is a card
@@ -114,6 +115,15 @@ export default function contribute(server: PluginServerContext) {
   server.handle(runHistoryRpc, async ({ runId }) => {
     const { resolved, staleMs } = await where();
     return resolved.ok ? index.history(resolved.info.runsDir, runId, staleMs) : { prior: [], complete: false };
+  });
+
+  server.handle(approvalConversationRpc, async ({ runId, callId }) => {
+    const { resolved, staleMs } = await where();
+    const agentId = resolved.ok && paseo ? await approvalConversation(
+      resolved.info.runsDir, runId, callId, staleMs,
+      async (id) => (await paseo.agents.ref(id).refresh())?.agent ?? null,
+    ) : null;
+    return { agentId };
   });
 
   server.handle(readCardRpc, async ({ runId }) => {

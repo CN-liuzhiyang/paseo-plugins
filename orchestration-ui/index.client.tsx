@@ -1,6 +1,6 @@
 import type { PluginClientContext, PluginScreenProps, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CARD_KIND, CARD_VERSION, runCardSchema } from "./shared/card";
 import { makeFlowBar } from "./client/flow-bar";
 import { createFocusStore } from "./client/focus";
@@ -17,6 +17,15 @@ export default function contribute(client: PluginClientContext) {
   const focus = createFocusStore();
   // Which run the bar of each workspace has open; apart from the tab's, which also remembers a node.
   const barFocus = createFocusStore();
+  // Timeline renderers have no host navigation prop. The registered screen has
+  // it, and consumes only a destination just verified from a card click.
+  let approvalSequence = 0;
+  let approvalDestination: { request: string; agentId: string } | null = null;
+  const openApprovalConversation = (agentId: string, runId: string) => {
+    const request = String(++approvalSequence);
+    approvalDestination = { request, agentId };
+    client.openScreen({ screenId: SCREEN_ID, params: { run: runId, approval: request } });
+  };
   const openAll = () => client.openScreen({ screenId: SCREEN_ID });
   const openInWorkspace = (workspaceId: string, runId: string, select: string | null) => {
     focus.open(workspaceId, runId, select);
@@ -35,6 +44,14 @@ export default function contribute(client: PluginClientContext) {
   // Asked for with a workspace (from that workspace's own panel), a run is shown in the workspace's 流程 tab, not on this page.
   const Screen = (props: PluginScreenProps) => {
     const [stayed, setStayed] = useState(false);
+    const request = props.params.approval;
+    const openAgent = props.navigation?.openAgent;
+    useEffect(() => {
+      if (!approvalDestination || approvalDestination.request !== request) return;
+      const { agentId } = approvalDestination;
+      approvalDestination = null;
+      openAgent?.({ agentId });
+    }, [openAgent, request]);
     const workspaceId = props.params.workspace ?? null;
     const runId = props.params.run ?? null;
     if (workspaceId && runId && !stayed) {
@@ -66,7 +83,14 @@ export default function contribute(client: PluginClientContext) {
       title: "流程",
       icon: "Workflow",
       locations: ["explorer"],
-      Component: makeFlowBar({ focus: barFocus, actions: { openFull: openInWorkspace, openAll } }),
+      Component: makeFlowBar({ focus: barFocus, actions: {
+        openFull(workspaceId, run, node, compact) {
+          if (compact) client.openScreen({ screenId: SCREEN_ID, params: node ? { run, node } : { run } });
+          else openInWorkspace(workspaceId, run, node);
+        },
+        openApprovalConversation,
+        openAll,
+      } }),
     }),
     client.addSettingsScreen({ id: "orchestration-ui", title: "流程", icon: "Workflow", Component: OrchestrationSettings }),
     client.addCommandCenterItem({
@@ -122,7 +146,7 @@ export default function contribute(client: PluginClientContext) {
           }
         }
         client.openScreen({ screenId: SCREEN_ID, params: { run: runId, node: select } });
-      }),
+      }, openApprovalConversation),
     }),
   ];
   return () => {

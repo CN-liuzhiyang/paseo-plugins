@@ -1,15 +1,17 @@
 import { Icon, ScrollView } from "@getpaseo/plugin/client/react-native";
 import { useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
+import type { RunCard } from "../shared/card";
 import { formatUsd, GATE_OUTCOME_LABEL } from "../shared/format";
 import type { Hero } from "../shared/graph";
 import type { RunAttempt } from "../shared/rpc";
 import type { ResultSummary } from "../shared/result-summary";
 import { approvalsOf, elapsedOf, fallbackResult, historyTotals, overviewCost, overviewDuration } from "../shared/run-overview";
-import type { RunState, RunStatus } from "../shared/run";
+import { pendingGateCalls, type RunState, type RunStatus } from "../shared/run";
 import { follow } from "./affair";
+import { ApprovalButton } from "./approval";
 import { GATE_TONE } from "./looks";
-import { CopyButton, LinkButton, OpenAgent, useUi } from "./ui";
+import { CopyButton, LinkButton, useUi } from "./ui";
 
 type Source = (seq: number) => void;
 type Item = NonNullable<ResultSummary["unfinished"]>[number];
@@ -73,16 +75,17 @@ function FileItem({ item, onSource }: { item: Item; onSource: Source }) {
   );
 }
 
-export function RunOverview({ run, status, now, top, summary, compact, onSource, onSelect }: {
+export function RunOverview({ run, status, now, top, card, summary, compact, onSource, onSelect }: {
   run: RunState; status: RunStatus; now: number; top: Hero | null; summary: ResultSummary | null;
   compact: boolean; onSource: Source; onSelect(key: string): void;
+  card: RunCard | null;
 }) {
   const ui = useUi();
   const c = ui.theme.colors;
   const fallback = fallbackResult(run, top, status);
   const detail = summary?.statusDetail ?? fallback.detail;
   const next = summary?.next;
-  const showNext = next || fallback.resume || top?.action || (status !== "done" && status !== "running" && status !== "starting");
+  const showNext = next || card?.gate || (status !== "done" && status !== "running" && status !== "starting");
   const pad = { paddingVertical: compact ? 16 : 25, paddingHorizontal: compact ? 18 : 30 };
   const resultColumn = { flex: compact ? undefined : 1, flexBasis: !compact && showNext ? "59.7%" as const : undefined, minWidth: 0 };
   const otherColumn = { flex: compact ? undefined : 1, flexBasis: compact ? undefined : "40.3%" as const, minWidth: 0 };
@@ -152,7 +155,7 @@ export function RunOverview({ run, status, now, top, summary, compact, onSource,
         {showNext ? (
           <View style={[otherColumn, pad, columnBorder, { gap: compact ? 8 : 12 }]}>
             <Text accessibilityRole="header" style={[ui.styles.heading, { fontSize: compact ? 16 : 18 }]}>
-              {next?.title ?? (top?.needsYou && status === "running" ? "等你批准" : "下一步")}
+              {next?.title ?? (card?.gate ? "等你批准" : "下一步")}
             </Text>
             {next ? (
               <>
@@ -169,17 +172,28 @@ export function RunOverview({ run, status, now, top, summary, compact, onSource,
               </>
             ) : fallback.resume ? (
               <>
-                <Text style={ui.styles.text} selectable>{fallback.resume.from ?? "接续位置未知"}</Text>
-                <Text style={ui.styles.muted}>当前能否接着跑不确定。续跑会发起一次新的运行。</Text>
+                <Text style={ui.styles.text} selectable>{fallback.resume.from ? `记录的接续位置：${fallback.resume.from}` : "记录有接续位置，具体位置未知。"}</Text>
+                <Text style={ui.styles.text} selectable>{status === "lost" ? "先确认原来的运行已停止，以及停下的步骤有没有完成。"
+                  : "先确认是否已有后续运行，以及停下的步骤有没有完成。"}</Text>
+                {approvalsOf(run).some(({ verdict }) => verdict?.outcome === "expired") ? (
+                  <Text style={ui.styles.text}>过期的审批需要在新卡上重新确认。</Text>
+                ) : null}
+                <Text style={ui.styles.muted} selectable>{
+                  run.start?.affair?.link?.plugin === "affairs" ? "事项 › 进展 › 接着跑"
+                    : run.start?.caller ? "回发起流程的对话，请负责的人核对后接着跑。" : "请负责这次运行的人核对后接着跑。"
+                }</Text>
               </>
-            ) : !top?.action ? <Text style={ui.styles.muted}>未知</Text> : null}
-            {top?.action ? <OpenAgent agentId={top.action.agentId} label={top.action.label} remote={run.start?.host != null} primary /> : null}
+            ) : !card?.gate ? (
+              <Text style={ui.styles.muted}>{run.end?.resumeRecorded ? "这次没有可接续的位置。"
+                : "能否接着跑未知，请负责的人先确认已经做到哪一步。"}</Text>
+            ) : null}
+            {card?.gate?.carrierAgentId && !card.remote ? <ApprovalButton runId={card.runId} callId={card.gate.callId} /> : null}
           </View>
         ) : null}
       </View>
       <View style={{ flexDirection: compact ? "column" : "row", marginTop: compact ? 7 : 16 }}>
         <View style={[resultColumn, !compact ? { flexBasis: "59.7%" } : null, { paddingLeft: compact ? 3 : 12, paddingRight: compact ? 3 : 30 }]}>
-          <Approvals run={run} status={status} summary={summary} onSelect={onSelect} />
+          <Approvals run={run} status={status} now={now} summary={summary} onSelect={onSelect} />
         </View>
         <View style={[otherColumn, columnBorder, compact
           ? { marginTop: 20, paddingTop: 18, paddingHorizontal: 3 }
@@ -229,12 +243,13 @@ export function RunHistory({ history, runId, run, status, now, onOpenRun }: {
   );
 }
 
-function Approvals({ run, status, summary, onSelect }: {
-  run: RunState; status: RunStatus; summary: ResultSummary | null; onSelect(key: string): void;
+function Approvals({ run, status, now, summary, onSelect }: {
+  run: RunState; status: RunStatus; now: number; summary: ResultSummary | null; onSelect(key: string): void;
 }) {
   const ui = useUi();
   const c = ui.theme.colors;
   const approvals = approvalsOf(run);
+  const pending = new Set(pendingGateCalls(run, status, now));
   const notes = new Map(summary?.approvalNotes?.map((note) => [note.callId, note]));
   return (
     <View style={{ gap: 12 }}>
@@ -265,7 +280,7 @@ function Approvals({ run, status, summary, onSelect }: {
               <View style={{ flex: 1, minWidth: 0, gap: 3, paddingTop: 2 }}>
                 <Text style={ui.styles.strong}>{note?.label ?? title}</Text>
                 {!note ? <Text style={[ui.styles.small, { color: ui.tone(tone) }]}>
-                  {outcome ? GATE_OUTCOME_LABEL[outcome] ?? "结果未知" : !call.end && status === "running" ? "等待答复" : "结果未知"}
+                  {outcome ? GATE_OUTCOME_LABEL[outcome] ?? "结果未知" : pending.has(call) ? "等待答复" : "结果未知"}
                 </Text> : null}
                 {reason ? <Text style={ui.styles.muted} selectable>{reason}</Text> : null}
               </View>

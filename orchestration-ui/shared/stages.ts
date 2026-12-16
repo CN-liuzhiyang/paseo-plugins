@@ -3,7 +3,7 @@
 
 import { fixingOf, fixingText, fixRounds, REUSED, stoppedStep } from "./fixes";
 import { callTitle, graphVisits, nodeState, visitState, type VisitState } from "./graph";
-import { gateVerdict, type CallState, type RunState, type RunStatus } from "./run";
+import { gateVerdict, ms, pendingGateCalls, type CallState, type RunState, type RunStatus } from "./run";
 
 /** A conversation a row can open: the agent behind an ask, or the one carrying a gate's card. */
 export interface Talk {
@@ -36,11 +36,11 @@ const GATE_NOTE: Record<string, string> = {
   error: "出错了",
 };
 
-function gateNote(calls: readonly CallState[], status: RunStatus): string | null {
+function gateNote(calls: readonly CallState[], pending: ReadonlySet<CallState>): string | null {
   const gate = calls.filter((call) => call.type === "gate").at(-1);
   // A gate taken from an earlier run: nobody was asked this time, so "你批了" would read as asked again.
   if (!gate || gate.reused) return null;
-  if (nodeState(gate, status) === "waiting") return "等你批准";
+  if (pending.has(gate)) return "等你批准";
   const outcome = gateVerdict(gate)?.outcome;
   return outcome ? (GATE_NOTE[outcome] ?? outcome) : null;
 }
@@ -55,22 +55,23 @@ function fixNote(calls: readonly CallState[], status: RunStatus): string | null 
   return calls.length > 0 && calls.every((call) => call.reused) ? REUSED : null;
 }
 
-function noteOf(calls: readonly CallState[], status: RunStatus): string | null {
-  return [gateNote(calls, status), fixNote(calls, status)].filter(Boolean).join(" · ") || null;
+function noteOf(calls: readonly CallState[], status: RunStatus, pending: ReadonlySet<CallState>): string | null {
+  return [gateNote(calls, pending), fixNote(calls, status)].filter(Boolean).join(" · ") || null;
 }
 
-function talksOf(run: RunState, calls: readonly CallState[], status: RunStatus): Talk[] {
+function talksOf(run: RunState, calls: readonly CallState[], status: RunStatus, pending: ReadonlySet<CallState>): Talk[] {
   // `$.again` carries on the same agent's conversation: one button for it, not one per question.
   const seen = new Set<string>();
   const talking = calls.filter((call) => {
     if (!(call.type === "ask" || call.type === "gate") || call.agentId === null || seen.has(call.agentId)) return false;
+    if (call.type === "gate" && nodeState(call, status) === "waiting" && !pending.has(call)) return false;
     seen.add(call.agentId);
     return true;
   });
   return talking.map((call) => ({
     callId: call.callId,
     agentId: call.agentId!,
-    waiting: nodeState(call, status) === "waiting",
+    waiting: pending.has(call),
     label: talking.length > 1 ? callTitle(run, call) : null,
   }));
 }
@@ -81,12 +82,14 @@ function unknownStepRow(run: RunState): StageRow[] {
   return step?.kind === "unknown" ? [{ key: `@stop:${step.label}`, title: step.label, state: "failed", note: "不知道做没做", talks: [] }] : [];
 }
 
-export function stageRows(run: RunState, status: RunStatus): StageRow[] {
-  return [...phaseRows(run, status), ...unknownStepRow(run)];
+export function stageRows(run: RunState, status: RunStatus, now = ms(run.lastEventAt) ?? 0): StageRow[] {
+  return [...phaseRows(run, status, new Set(pendingGateCalls(run, status, now))), ...unknownStepRow(run)];
 }
 
-function phaseRows(run: RunState, status: RunStatus): StageRow[] {
+function phaseRows(run: RunState, status: RunStatus, pending: ReadonlySet<CallState>): StageRow[] {
   const live = status === "running" || status === "starting";
+  const activeState = (state: StageState, calls: readonly CallState[]): StageState =>
+    state === "waiting" && !calls.some((call) => pending.has(call)) ? "running" : state;
   if (run.phaseOrder.length === 0) {
     // A flow that declares no phases: the calls are the steps.
     return run.callOrder
@@ -95,9 +98,9 @@ function phaseRows(run: RunState, status: RunStatus): StageRow[] {
       .map((call) => ({
         key: call.callId,
         title: callTitle(run, call),
-        state: STAGE_OF_NODE[nodeState(call, status)],
-        note: noteOf([call], status),
-        talks: talksOf(run, [call], status),
+        state: activeState(STAGE_OF_NODE[nodeState(call, status)], [call]),
+        note: noteOf([call], status, pending),
+        talks: talksOf(run, [call], status, pending),
       }));
   }
   const visits = graphVisits(run);
@@ -108,9 +111,9 @@ function phaseRows(run: RunState, status: RunStatus): StageRow[] {
     return {
       key: id,
       title: phase.title,
-      state: latest ? visitState(latest, run, status) : live ? "pending" : "skipped",
-      note: noteOf(calls, status),
-      talks: talksOf(run, calls, status),
+      state: latest ? activeState(visitState(latest, run, status), calls) : live ? "pending" : "skipped",
+      note: noteOf(calls, status, pending),
+      talks: talksOf(run, calls, status, pending),
     };
   });
 }

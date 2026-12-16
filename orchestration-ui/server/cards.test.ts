@@ -84,7 +84,8 @@ test("card: lost with the process gone says so", () => {
 });
 
 test("urgent changes: first card, a gate opening or closing, the end", () => {
-  const base = cardOf("r1", foldEvents(fixture("docfix-waiting.jsonl")), "running", Date.now())!;
+  const events = fixture("docfix-waiting.jsonl");
+  const base = cardOf("r1", foldEvents(events), "running", lastTs(events))!;
   const noGate: RunCard = { ...base, gate: null };
   assert.equal(urgentChange(null, base), true);
   assert.equal(urgentChange(noGate, base), true);

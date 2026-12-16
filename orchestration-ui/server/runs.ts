@@ -1,7 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { RpcOutput } from "@getpaseo/plugin";
-import { RUN_ID, type listRunsRpc, type readRunRpc, type RunAttempt, type RunSummary } from "../shared/rpc";
+import type { listRunsRpc, readRunRpc, RunAttempt, RunSummary } from "../shared/rpc";
 import { cardOf } from "../shared/card";
 import { activity } from "../shared/format";
 import { hero, inputLabel, phaseStrip } from "../shared/graph";
@@ -12,6 +12,7 @@ import {
   foldEvents,
   phaseTitle,
   runStatus,
+  RUN_ID,
   type ProcessCheck,
   type RunState,
 } from "../shared/run";

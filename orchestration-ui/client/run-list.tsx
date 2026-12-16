@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { markOf, rowSentence } from "../shared/bar";
 import { RUN_STATUS_LABEL, shortId } from "../shared/format";
-import { PAGE_SENTENCE_MAX, pageRuns, whenOf } from "../shared/page";
+import { pageRuns, whenOf } from "../shared/page";
 import type { LogDirInfo, RunSummary } from "../shared/rpc";
 import { useNow, useRunList } from "./data";
 import { FlowList } from "./flow-list";
@@ -120,14 +120,15 @@ function Empty({ info, missing }: { info: LogDirInfo | null; missing: boolean })
 
 function sentence(run: RunSummary, now: number): string {
   if (run.status === "unreadable") return run.problem ?? RUN_STATUS_LABEL.unreadable;
-  return run.card ? rowSentence(run.card, now, PAGE_SENTENCE_MAX) : (run.hero?.title ?? RUN_STATUS_LABEL[run.status]);
+  return run.card ? rowSentence(run.card, now) : (run.hero?.title ?? RUN_STATUS_LABEL[run.status]);
 }
 
 /** The line: the flow and what tells this run from the others, then what it is doing or how it ended, then when. */
 export function Row({ run, now, last, onOpen }: { run: RunSummary; now: number; last: boolean; onOpen(runId: string): void }) {
   const ui = useUi();
   const c = ui.theme.colors;
-  const tone = run.hero?.tone ?? (run.card ? markOf(run.card).tone : "danger");
+  const mark = run.card ? markOf(run.card) : { icon: "CircleX", tone: "danger" as const };
+  const tone = mark.tone;
   const when = whenOf(run.startedAt, now) ?? "—";
   return (
     <Pressable
@@ -145,7 +146,7 @@ export function Row({ run, now, last, onOpen }: { run: RunSummary; now: number; 
         backgroundColor: pressed ? c.surface2 : "transparent",
       })}
     >
-      <View style={{ width: 10, height: 10, borderRadius: 5, marginTop: 5, backgroundColor: ui.tone(tone) }} />
+      <Icon name={mark.icon} size={14} color={ui.tone(tone)} />
       <View style={{ flex: 1, minWidth: 0, flexDirection: ui.compact ? "column" : "row", alignItems: ui.compact ? "stretch" : "baseline", gap: ui.compact ? 2 : 12 }}>
         <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8, flexShrink: 1 }}>
           <Text style={[ui.styles.strong, { flexShrink: 0 }]} numberOfLines={1}>

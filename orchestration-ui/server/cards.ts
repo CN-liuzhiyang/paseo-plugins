@@ -303,12 +303,12 @@ export function createCardFeed({ append, where, now = Date.now, probe = localPro
 export type CardFeed = ReturnType<typeof createCardFeed>;
 
 /** A run's card read straight from its file, for one the feed is not following. */
-export async function readCard(
+export async function readCardRun(
   runsDir: string,
   runId: string,
   staleMs: number,
-  { now = Date.now, probe = localProbe }: { now?: () => number; probe?: Probe } = {},
-): Promise<RunCard | null> {
+  { now = Date.now, probe = localProbe, strict = false }: { now?: () => number; probe?: Probe; strict?: boolean } = {},
+) {
   const file = path.join(runsDir, `${runId}${SUFFIX}`);
   const info = await stat(file);
   if (info.size > FOLD_LIMIT) return null;
@@ -319,14 +319,27 @@ export async function readCard(
     const chunk = await readFrom(file, offset, 4 << 20);
     for (const line of chunk.lines) {
       const value = parse(line.text);
-      if (value !== null) applyEvent(run, value);
+      if (strict && (!value || typeof value !== "object" || !("runId" in value) || value.runId !== runId)) return null;
+      if (value !== null) {
+        applyEvent(run, value);
+      }
     }
     offset = chunk.nextOffset;
     if (!chunk.more) break;
   }
   const at = now();
   const live = run.end ? null : proc;
-  return cardOf(runId, run, runStatus(run, at, staleMs, live), at, { proc: live });
+  return { run, at, proc: live, status: runStatus(run, at, staleMs, live) };
+}
+
+export async function readCard(
+  runsDir: string,
+  runId: string,
+  staleMs: number,
+  options?: { now?: () => number; probe?: Probe },
+): Promise<RunCard | null> {
+  const result = await readCardRun(runsDir, runId, staleMs, options);
+  return result ? cardOf(runId, result.run, result.status, result.at, { proc: result.proc }) : null;
 }
 
 /**
