@@ -45,7 +45,9 @@ function TodoRow({ run, now, onOpen }: { run: RunRecord; now: number; onOpen: Op
   );
 }
 
-function Recent({ runs, mobile, now, onOpen }: { runs: RunRecord[]; mobile: boolean; now: number; onOpen: OpenRecord }) {
+function Recent({ runs, mobile, besideTodo, now, onOpen }: {
+  runs: RunRecord[]; mobile: boolean; besideTodo: boolean; now: number; onOpen: OpenRecord;
+}) {
   const ui = useUi();
   const c = ui.theme.colors;
   const categories = new Map<RunRecord["status"], { run: RunRecord; count: number }>();
@@ -56,7 +58,8 @@ function Recent({ runs, mobile, now, onOpen }: { runs: RunRecord[]; mobile: bool
   }
   const ordered = ["done", "failed", "stopped", "timeout", "lost", "unreadable"] as const;
   return (
-    <View style={{ flexGrow: 1, flexBasis: mobile ? "100%" : "47%", minWidth: 0, gap: mobile ? 1 : 10, padding: mobile ? 0 : 16,
+    <View style={{ flexGrow: besideTodo ? 1 : undefined, flexBasis: besideTodo ? "47%" : undefined,
+      minWidth: 0, gap: mobile ? 1 : 10, padding: mobile ? 0 : 16,
       borderWidth: mobile ? 0 : 1, borderColor: c.border, borderRadius: 12 }}>
       <View style={[ui.styles.row, { justifyContent: "space-between", gap: 6 }]}>
         <Text style={[ui.styles.strong, { fontSize: mobile ? 12 : 14 }]}>最近 {runs.length} 件</Text>
@@ -93,19 +96,19 @@ export function RunSummaryPanel({ data, mobile, stacked, now, onOpen }: {
   const ui = useUi();
   const c = ui.theme.colors;
   const [expanded, setExpanded] = useState(false);
+  const hasTodo = data.todo.length > 0;
+  const sideBySide = hasTodo && !stacked;
   return (
     <View style={{ gap: 12 }}>
-      <View style={{ flexDirection: stacked ? "column" : "row", gap: stacked ? 9 : 16 }}>
-        {data.todo.length ? (
-          <View style={{ flex: stacked ? undefined : 1, minWidth: 0, gap: 12, padding: mobile ? 11 : 16,
+      <View style={{ flexDirection: sideBySide ? "row" : "column", gap: sideBySide ? 16 : stacked && hasTodo ? 9 : 7 }}>
+        {hasTodo ? (
+          <View style={{ flex: sideBySide ? 1 : undefined, minWidth: 0, gap: 12, padding: mobile ? 11 : 16,
             borderWidth: 1, borderRadius: 12, borderColor: c.border, backgroundColor: ui.tint("warning", 0.07) }}>
             {(expanded ? data.todo : data.todo.slice(0, 2)).map((run) => <TodoRow key={run.runId} run={run} now={now} onOpen={onOpen} />)}
             {data.todo.length > 2 ? <Button small label={expanded ? "收起待办" : "查看全部 " + data.todo.length + " 项"} onPress={() => setExpanded(!expanded)} /> : null}
           </View>
-        ) : <View style={{ flex: stacked ? undefined : 1, justifyContent: "center" }}>
-          <Text style={ui.styles.small}>暂时不用你处理</Text>
-        </View>}
-        <Recent runs={data.recent} mobile={mobile} now={now} onOpen={onOpen} />
+        ) : <Text style={ui.styles.small}>暂时不用你处理</Text>}
+        <Recent runs={data.recent} mobile={mobile} besideTodo={sideBySide} now={now} onOpen={onOpen} />
       </View>
       {data.active.length ? (
         <View style={{ gap: 4 }}>

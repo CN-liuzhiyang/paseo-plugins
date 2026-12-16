@@ -114,29 +114,21 @@ function RecordRow({ member, chain, expanded, nested, mobile, now, search, onOpe
   );
 }
 
-function Rail({ data, filters, onChange }: { data: Records | null; filters: RunFilters; onChange(value: RunFilters): void }) {
+function RailButton({ label, count, all, selected, onPress }: {
+  label: string; count?: number; all?: boolean; selected: boolean; onPress(): void;
+}) {
   const ui = useUi();
   const c = ui.theme.colors;
-  const row = (label: string, count: number | undefined, flow?: string) => {
-    const selected = filters.flow === flow;
-    return (
-      <Pressable key={flow ?? ""} accessibilityRole="button" accessibilityState={{ selected }}
-        onPress={() => onChange({ ...filters, flow })}
-        style={({ pressed }) => ({ minHeight: 35, paddingHorizontal: 10, flexDirection: "row", gap: 6, alignItems: "center",
-          borderRadius: 7, backgroundColor: selected ? ui.tint("accent") : pressed ? c.surface2 : "transparent" })}>
-        {flow ? null : <Icon name="List" size={15} color={selected ? c.accent : c.foregroundMuted} />}
-        <Text style={[ui.styles.text, { flex: 1, minWidth: 0, color: selected ? c.accent : c.foreground,
-          fontWeight: selected ? "600" : "400", fontSize: 13 }]} numberOfLines={1}>{label}</Text>
-        <Text style={ui.styles.small}>{count}</Text>
-      </Pressable>
-    );
-  };
   return (
-    <View style={{ width: RAIL_WIDTH, gap: 2 }}>
-      {row("全部运行", data?.total)}
-      {data?.flowTotals.length ? <Text style={[ui.styles.small, { marginTop: 14, marginBottom: 3, marginLeft: 10 }]}>按流程</Text> : null}
-      {data?.flowTotals.map(({ value, label, count }) => row(label, count, value))}
-    </View>
+    <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress}
+      style={({ pressed }) => ({ minHeight: all ? 36 : 35, width: all ? RAIL_WIDTH : undefined, paddingHorizontal: 10,
+        flexDirection: "row", gap: 6, alignItems: "center", borderRadius: 7,
+        backgroundColor: selected ? ui.tint("accent") : pressed ? c.surface2 : "transparent" })}>
+      {all ? <Icon name="List" size={15} color={selected ? c.accent : c.foregroundMuted} /> : null}
+      <Text style={[ui.styles.text, { flex: 1, minWidth: 0, color: selected ? c.accent : c.foreground,
+        fontWeight: selected ? "600" : "400", fontSize: 13 }]} numberOfLines={1}>{label}</Text>
+      <Text style={ui.styles.small}>{count}</Text>
+    </Pressable>
   );
 }
 
@@ -150,6 +142,7 @@ export function RunList({ cache, width, header, onOpen, onSettings }: {
   const records = useRecords(cache);
   const { data, filters, latest, error, pageError } = records;
   const globals = latest?.state === "ok" ? latest : data?.state === "ok" ? data : null;
+  const facets = data?.state === "ok" ? data : globals;
   const now = useNow(Boolean(globals?.active.length), 10_000);
   const scroll = useRef<NativeScrollView>(null);
   const restore = useRef(cache.scroll);
@@ -204,12 +197,22 @@ export function RunList({ cache, width, header, onOpen, onSettings }: {
         </View> : null}
         {globals ? <RunSummaryPanel data={globals} mobile={mobile} stacked={width <= 880} now={now} onOpen={open} /> : null}
       </View>
-      <View style={{ backgroundColor: c.surface0, paddingTop: 4, paddingBottom: mobile ? 8 : 12, paddingRight: horizontal,
-        paddingLeft: rail ? RAIL_WIDTH + RAIL_GAP : horizontal }}>
-        <RunFiltersBar data={data?.state === "ok" ? data : globals} filters={filters} rail={rail} mobile={mobile} onChange={change} />
+      <View style={{ backgroundColor: c.surface0, paddingTop: 4, paddingBottom: mobile ? 8 : 12,
+        paddingHorizontal: horizontal, flexDirection: "row", gap: RAIL_GAP }}>
+        {rail ? <RailButton label="全部运行" count={facets?.total} all selected={!filters.flow}
+          onPress={() => change({ ...filters, flow: undefined })} /> : null}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <RunFiltersBar data={facets} filters={filters} rail={rail} mobile={mobile} onChange={change} />
+        </View>
       </View>
       <View style={{ flexDirection: "row", gap: RAIL_GAP, paddingHorizontal: horizontal }}>
-        {rail ? <Rail data={data?.state === "ok" ? data : globals} filters={filters} onChange={change} /> : null}
+        {rail ? <View style={{ width: RAIL_WIDTH, gap: 2 }}>
+          {facets?.flowTotals.length ? <Text style={[ui.styles.small, { marginTop: 4, marginBottom: 3, marginLeft: 10 }]}>按流程</Text> : null}
+          {facets?.flowTotals.map(({ value, label, count }) => (
+            <RailButton key={value} label={label} count={count} selected={filters.flow === value}
+              onPress={() => change({ ...filters, flow: value })} />
+          ))}
+        </View> : null}
         <View style={{ flex: 1, minWidth: 0 }}>
           {!data && !error ? <Text style={ui.styles.muted}>正在读取运行记录……</Text> : null}
           {data && data.state !== "ok" ? (
