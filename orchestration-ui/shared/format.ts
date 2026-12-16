@@ -99,9 +99,9 @@ export const RUN_STATUS_LABEL: Record<RunStatus | "unreadable", string> = {
   done: "完成",
   stopped: "停了",
   failed: "出错了",
-  timeout: "出错了",
+  timeout: "超时",
   running: "在跑",
-  lost: "出错了",
+  lost: "失联",
   starting: "启动中",
   unreadable: "读不了",
 };

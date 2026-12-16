@@ -102,12 +102,12 @@ test("groups: what needs you, then what runs, then what stopped; the finished la
   assert.deepEqual([...stopped].sort().reverse(), stopped);
 });
 
-test("a run that is lost is in the failed group and says it went wrong", () => {
+test("a lost run stays in the failed section with its own status", () => {
   const lost = summary("survey-unfinished", { now: T });
   assert.equal(lost.status, "lost");
   assert.equal(groupOf(lost.card!), "failed");
-  assert.match(rowSentence(lost.card!, T), /^出错了/);
-  assert.match(cardSentence(lost.card!, T), /^出错了/);
+  assert.match(rowSentence(lost.card!, T), /^失联/);
+  assert.match(cardSentence(lost.card!, T), /^失联/);
 });
 
 test("windows: a finished run for a day, a stopped one for a week, and one something carried on not at all", () => {
@@ -214,9 +214,7 @@ test("one line: a long reason, a long gate title and a lost run with agents stil
     assert.ok([...cardSentence(card, T)].length <= CARD_SENTENCE_MAX);
     assert.ok([...rowSentence(card, T)].length <= ROW_SENTENCE_MAX);
   }
-  // The cost is what a finished run's line must keep.
-  assert.match(rowSentence({ ...base, title: long, costUsd: 1.14 }, T), /\$1\.14$/);
-  assert.match(cardSentence({ ...base, title: long, costUsd: 1.14 }, T), /\$1\.14$/);
+  assert.equal(rowSentence({ ...base, title: long, costUsd: 1.14 }, T), rowSentence({ ...base, title: long }, T));
 });
 
 test("the stages: one row per declared phase, a gate that waits has the button to approve it, one that was answered says by whom", () => {
@@ -292,10 +290,12 @@ test("the stages of an opened run: steps with nothing to open sit on one line, t
   );
 });
 
-test("the word for where a run is: an error is not a stop", () => {
+test("status distinguishes a stop, failure, timeout and loss", () => {
   const base = summary("committee-done").card!;
   assert.equal(stateWord({ ...base, status: "stopped" }), "停了");
-  for (const status of ["failed", "timeout", "lost"] as const) assert.equal(stateWord({ ...base, status }), "出错了");
+  assert.equal(stateWord({ ...base, status: "failed" }), "出错了");
+  assert.equal(stateWord({ ...base, status: "timeout" }), "超时");
+  assert.equal(stateWord({ ...base, status: "lost" }), "失联");
   assert.equal(stateWord(base), "完成");
   assert.equal(stateWord(summary("docfix-waiting", { now: Date.parse("2026-09-24T06:03:58.000Z") }).card!), "等你批准");
 });

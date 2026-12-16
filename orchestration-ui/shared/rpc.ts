@@ -90,8 +90,67 @@ export const listRunsRpc = defineRpc({
   }),
 });
 
-/** How many runs the list reads; the flows' counts are over the same ones, so the two share what the daemon has folded. */
+/** Number of recent runs requested by the workspace panels. */
 export const RUN_LIST_LIMIT = 200;
+
+export const runFilters = z.object({
+  text: z.string().max(300).default(""),
+  flow: z.string().max(300).optional(),
+  affair: z.string().max(300).optional(),
+  status: runSummary.shape.status.or(z.literal("waiting")).optional(),
+  from: z.number().optional(),
+  until: z.number().optional(),
+  // The offset depends on the event date as well as the viewer's time zone.
+  timeZone: z.string().max(100).default("UTC"),
+});
+export type RunFilters = z.output<typeof runFilters>;
+
+const runRecord = runSummary.pick({
+  runId: true, flowName: true, startedAt: true, lastEventAt: true, status: true, durationMs: true,
+  host: true, affairLabel: true, inputLabel: true, problem: true,
+}).extend({
+  gate: runCardSchema.shape.gate,
+  remote: z.boolean(),
+  affairKey: z.string().nullable(),
+  inputIds: z.array(z.string()),
+  result: z.string(),
+});
+export type RunRecord = z.output<typeof runRecord>;
+
+const member = z.object({ run: runRecord, ordinal: z.number(), matched: z.boolean(), snippet: z.string().nullable() });
+const runChain = z.object({
+  key: z.string(), head: member, count: z.number(), matched: z.number(), complete: z.boolean(), headIsLatest: z.boolean(), members: z.array(member).optional(),
+});
+export type RunMember = z.output<typeof member>;
+export type RunChain = z.output<typeof runChain>;
+const frequency = z.array(z.object({ value: z.string(), label: z.string(), count: z.number() }));
+
+export const queryRunsRpc = defineRpc({
+  name: "orchestration-ui.runs.query",
+  input: runFilters.extend({
+    snapshot: z.string().max(100).optional(),
+    cursor: z.number().int().nonnegative().optional(),
+    chain: z.string().max(300).optional(),
+  }),
+  output: z.object({
+    state: z.enum(["ok", "missing", "unreadable", "config", "expired"]),
+    detail: z.string(),
+    logDir: logDir.nullable(),
+    asOf: z.number(),
+    snapshot: z.string().nullable(),
+    next: z.number().nullable(),
+    total: z.number(),
+    flowTotals: frequency,
+    matchedRuns: z.number(),
+    matchedChains: z.number(),
+    chains: z.array(runChain),
+    members: z.array(member),
+    todo: z.array(runRecord),
+    active: z.array(runRecord),
+    recent: z.array(runRecord),
+    facets: z.object({ flows: frequency, affairs: frequency, statuses: frequency, days: frequency }),
+  }),
+});
 
 const flowInput = z.object({
   name: z.string(),
@@ -117,7 +176,7 @@ export const flowRow = z.object({
   problems: z.array(z.string()),
   /** The file is in a flows directory but cannot be used as a flow; this is why. */
   error: z.string().nullable(),
-  /** How many of the runs the list shows (the newest RUN_LIST_LIMIT) are this flow's. */
+  /** All recorded runs of this flow. */
   runCount: z.number(),
   /** Its newest run, by start time. */
   latest: runSummary.nullable(),
@@ -137,6 +196,7 @@ export const listFlowsRpc = defineRpc({
     /** The orch.mjs the list came from (the setting), for the command that starts a flow; null when there is none. */
     orchPath: z.string().nullable(),
     flows: z.array(flowRow),
+    runStatsIssue: z.string().optional(),
   }),
 });
 
@@ -152,7 +212,7 @@ const attemptSchema = z.object({
   runId: z.string(),
   startedAt: z.string().nullable(),
   endedAt: z.string().nullable(),
-  status: z.string(),
+  status: runSummary.shape.status,
   reason: z.string().nullable(),
   usd: z.number().nullable(),
   partial: z.boolean(),

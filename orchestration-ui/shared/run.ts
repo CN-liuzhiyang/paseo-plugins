@@ -5,7 +5,7 @@
 // kinds and unknown fields are ignored, as the contract requires; a line that breaks a known
 // kind's shape is kept as a problem rather than guessed at.
 
-import { affairOf, type Affair } from "./affair";
+import { affairOf, cleanLabel, type Affair } from "./affair";
 import { parseDuration, staleAfterMs as sharedStaleAfterMs } from "./liveness.mjs";
 
 export type Outcome = "done" | "stopped" | "failed" | "timeout";
@@ -62,6 +62,7 @@ export interface RunStart {
   hostname: string | null;
   /** What the run is for, as its caller said (shared/affair.ts); absent in files written before it was added. */
   affair: Affair | null;
+  affairKey?: string | null;
   /** The run this one carries on (`orch.mjs resume`); null for a run that started on its own. */
   resumeOf: string | null;
 }
@@ -452,6 +453,7 @@ export function applyEvent(run: RunState, raw: unknown): void {
         pid: num(raw.pid),
         hostname: str(raw.hostname),
         affair: affairOf(raw.affair),
+        affairKey: isObj(raw.affair) ? cleanLabel(raw.affair.key) : null,
         resumeOf: str(raw.resumeOf),
       };
       run.startedAt = ts;

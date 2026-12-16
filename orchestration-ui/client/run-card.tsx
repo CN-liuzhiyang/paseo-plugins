@@ -25,7 +25,7 @@ export interface OpenRun {
    * Shows the run: beside the conversation when `aside`, otherwise in the workspace's 流程 tab. In
    * the workspace of the conversation when there is one.
    */
-  (input: { runId: string; workspaceId: string | null; select: string; aside: boolean }): void;
+  (input: { runId: string; workspaceId: string | null; select: string; aside: boolean; compact: boolean }): void;
 }
 
 type Freshness = { card: RunCard; failed: string | null };
@@ -84,7 +84,7 @@ function Card({ initial, agentId, openRun, openConversation }: {
   const parts = nameParts(card);
   const sentence = cardSentence(card, now);
   const target = button?.select ?? card.focus;
-  const open = () => openRun({ runId: card.runId, workspaceId, select: target, aside: !ui.compact && target !== STOP_REASON });
+  const open = () => openRun({ runId: card.runId, workspaceId, select: target, aside: !ui.compact && !card.gate && target !== STOP_REASON, compact: ui.compact });
   return (
     <View
       style={{
@@ -113,9 +113,9 @@ function Card({ initial, agentId, openRun, openConversation }: {
         </Text>
       </Pressable>
       {card.gate ? (!card.remote && card.gate.carrierAgentId ? (
-        <ApprovalButton small runId={card.runId} callId={card.gate.callId} openConversation={openConversation} />
-      ) : null)
-        : button ? <Button small label={button.label} onPress={open} /> : null}
+        <ApprovalButton small runId={card.runId} callId={card.gate.callId} openConversation={openConversation} onUnavailable={open} />
+      ) : <Button small label="看审批出处" onPress={open} />)
+        : button ? <Button small label={ui.compact ? "看详情" : button.label} onPress={open} /> : null}
     </View>
   );
 }

@@ -41,7 +41,7 @@ test("the source holds the character classes as code points, not as invisible ch
     .map(({ index }) => index + 1);
   // One line holds the ellipsis that ends a cut label; nothing else may.
   assert.equal(literal.length, 1, literal.join(","));
-  assert.match(source.split(String.fromCharCode(10))[literal[0]! - 1]!, /LABEL_LIMIT - 1/);
+  assert.match(source.split(String.fromCharCode(10))[literal[0]! - 1]!, /limit - 1/);
 });
 
 test("a link is opened by the host when it can, by route when it cannot, and shown as words on a phone", () => {

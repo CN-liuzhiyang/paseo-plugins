@@ -50,7 +50,7 @@ test("folded snapshots replace per agent totals mid-run, including resets and re
   }
 });
 
-test("estimated and unknown flags survive fold, summary schema, card schema and both one-line views", () => {
+test("estimated and unknown flags survive the schemas while the one-line views stay focused on the result", () => {
   for (const [cost, label] of [
     [{ totalUsd: 0.8697412, agentCount: 1, partial: "", estimated: true }, "约 $0.87"],
     [{ totalUsd: 0, agentCount: 1, partial: "unknown price", unknown: true }, "费用未知"],
@@ -61,8 +61,10 @@ test("estimated and unknown flags survive fold, summary schema, card schema and 
     const summary = runSummary.parse(summarize("fixture", run, 1, Date.parse(time), 60_000));
     const card = runCardSchema.parse(summary.card);
     assert.equal(formatCost(summary.costUsd, { unknown: summary.costUnknown, estimated: summary.costEstimated }), label);
-    assert.ok(cardSentence(card, Date.parse(time)).endsWith(label));
-    assert.ok(rowSentence(card, Date.parse(time)).endsWith(label));
+    assert.equal(card.costEstimated, summary.costEstimated);
+    assert.equal(card.costUnknown, summary.costUnknown);
+    assert.ok(!cardSentence(card, Date.parse(time)).includes(label));
+    assert.ok(!rowSentence(card, Date.parse(time)).includes(label));
     assert.equal(formatCost(runCost(run).usd, runCost(run)), label);
   }
 });

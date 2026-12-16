@@ -1,169 +1,271 @@
 import { Icon, ScrollView } from "@getpaseo/plugin/client/react-native";
-import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
-import { markOf, rowSentence } from "../shared/bar";
-import { RUN_STATUS_LABEL, shortId } from "../shared/format";
-import { pageRuns, whenOf } from "../shared/page";
-import type { LogDirInfo, RunSummary } from "../shared/rpc";
-import { useNow, useRunList } from "./data";
-import { FlowList } from "./flow-list";
-import { Banner, Card, FoldHead, useUi } from "./ui";
+import { Fragment, useRef, type ReactNode } from "react";
+import { Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
+import { markOf, stateWord } from "../shared/bar";
+import { formatDuration } from "../shared/format";
+import { whenOf } from "../shared/page";
+import type { RunChain, RunFilters, RunMember } from "../shared/rpc";
+import { useNow } from "./data";
+import { useRecords, type Records, type RecordsCache } from "./records-data";
+import { FilterTags, RunFiltersBar } from "./run-filters";
+import { recordDuration, RunSummaryPanel, type OpenRecord } from "./run-summary";
+import { Banner, Button, useUi } from "./ui";
 
-// What ran lately, in the flow bar's four groups -- 等你, 在跑, 停了, 完成 -- one line each. What is old,
-// or was carried on by a later run, is folded under 更早的; the flows themselves are folded under 全部流程.
+const RAIL_WIDTH = 195;
+const RAIL_GAP = 34;
+const COLS = { flow: 128, date: 106, duration: 102 };
 
-export function RunList({
-  host,
-  onOpen,
-  onOpenFlow,
-  onSettings,
-}: {
-  host: string;
-  onOpen(runId: string): void;
-  onOpenFlow(name: string): void;
-  onSettings(): void;
-}) {
-  const ui = useUi();
-  const { data, error } = useRunList();
-  const live = data?.runs.some((run) => run.status === "running" || run.status === "starting") ?? false;
-  const now = useNow(live);
-  const page = data ? pageRuns(data.runs, now) : null;
-  // One machine is not worth a line; a run that came from another one is.
-  const elsewhere = data?.runs.some((run) => run.host !== null) ?? false;
-
-  return (
-    <ScrollView style={ui.styles.screen} contentContainerStyle={ui.styles.content}>
-      <View style={[ui.styles.row, { justifyContent: "space-between" }]}>
-        <View style={{ gap: 2 }}>
-          <Text style={ui.styles.title}>流程</Text>
-          {elsewhere ? <Text style={ui.styles.small}>{host}</Text> : null}
-        </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="设置" onPress={onSettings} style={{ padding: 6 }}>
-          <Icon name="Settings" size={18} color={ui.theme.colors.foregroundMuted} />
-        </Pressable>
-      </View>
-      {error ? (
-        <Banner tone="danger" icon="TriangleAlert" title="刷新失败，下面是上一次读到的">
-          <Text style={ui.styles.muted} selectable>
-            {error}
-          </Text>
-        </Banner>
-      ) : null}
-      {!data ? (
-        error ? null : <Text style={ui.styles.muted}>正在读取……</Text>
-      ) : data.state === "config" ? (
-        <Banner tone="danger" icon="TriangleAlert" title="不知道流程记录在哪">
-          <Text style={ui.styles.text} selectable>
-            {data.detail}
-          </Text>
-          <Text style={ui.styles.muted}>修好这个文件，或者在设置里填 logDir。</Text>
-        </Banner>
-      ) : data.state === "unreadable" ? (
-        <Banner tone="danger" icon="TriangleAlert" title="读不了流程记录的目录">
-          <Text style={ui.styles.text} selectable>
-            {data.detail}
-          </Text>
-        </Banner>
-      ) : data.runs.length === 0 ? (
-        <Empty info={data.logDir} missing={data.state === "missing"} />
-      ) : (
-        <>
-          {page!.groups.length === 0 ? <Text style={ui.styles.muted}>这几天没有跑过流程</Text> : null}
-          {page!.groups.map((group) => (
-            <View key={group.group} style={{ gap: 6 }}>
-              <Text style={[ui.styles.small, { fontWeight: "700", color: group.group === "waiting" ? ui.tone("warning") : undefined }]}>
-                {group.title} · {group.runs.length}
-              </Text>
-              <Card>
-                {group.runs.map((run, index) => (
-                  <Row key={run.runId} run={run} now={now} last={index === group.runs.length - 1} onOpen={onOpen} />
-                ))}
-              </Card>
-            </View>
-          ))}
-          <Older runs={page!.older} now={now} onOpen={onOpen} trimmed={data.total > data.runs.length ? data.total : null} />
-        </>
-      )}
-      <FlowList now={now} onOpen={onOpenFlow} onSettings={onSettings} />
-    </ScrollView>
-  );
+export function startMinute(iso: string | null) {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return "—";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return pad(date.getMonth() + 1) + "/" + pad(date.getDate()) + "  " + pad(date.getHours()) + ":" + pad(date.getMinutes());
 }
 
-function Older({ runs, now, trimmed, onOpen }: { runs: RunSummary[]; now: number; trimmed: number | null; onOpen(runId: string): void }) {
-  const [open, setOpen] = useState(false);
-  if (runs.length === 0 && trimmed === null) return null;
+function monthOf(iso: string | null) {
+  const date = iso ? new Date(iso) : null;
+  if (!date || !Number.isFinite(date.valueOf())) return "时间未知";
+  return date.getFullYear() + " 年 " + (date.getMonth() + 1) + " 月";
+}
+
+function Highlight({ value, search }: { value: string; search: string }) {
+  const ui = useUi();
+  const terms = search.trim().toLowerCase().split(/\s+/).map((term) => term.replace(/^#(?=\d)/, "")).filter(Boolean);
+  if (!terms.length) return value;
+  const pattern = new RegExp("(" + terms.map((term) => term.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&")).join("|") + ")", "gi");
+  return value.split(pattern).map((part, index) => index % 2
+    ? <Text key={index} style={{ backgroundColor: ui.tint("accent"), color: ui.theme.colors.accent, fontWeight: "600" }}>{part}</Text>
+    : part);
+}
+
+function RecordRow({ member, chain, expanded, nested, mobile, now, search, onOpen, onToggle }: {
+  member: RunMember; chain?: RunChain; expanded?: boolean; nested?: boolean; mobile: boolean; now: number; search: string;
+  onOpen: OpenRecord; onToggle?(): void;
+}) {
+  const ui = useUi();
+  const c = ui.theme.colors;
+  const { run } = member;
+  const mark = markOf(run);
+  const word = stateWord(run);
+  const showWord = run.status === "lost" || run.status === "timeout" || run.status === "unreadable";
+  const number = /^#?\d+$/.test(run.inputLabel ?? "") ? "#" + run.inputLabel?.replace(/^#/, "") : null;
+  const base = [number && !run.result.includes(number.slice(1)) ? number : null, run.result].filter(Boolean).join("  ");
+  const result = [showWord && !base.startsWith(word) ? word : null, member.snippet, base, run.host].filter(Boolean).join(" · ");
+  const flow = run.flowName ?? "—";
+  const ordinal = nested || chain?.headIsLatest === false ? "第 " + member.ordinal + " 次" : null;
+  const count = chain && !chain.complete ? "只找到 " + chain.count + " 次" : chain && chain.count > 1 ? chain.count + " 次" : null;
+  const when = startMinute(run.startedAt);
+  const duration = mobile || run.durationMs === null
+    ? recordDuration(run, now)
+    : run.durationMs < 1000 ? "<1 秒" : formatDuration(run.durationMs);
+  const countWidth = chain?.complete ? 66 : 116;
+  const inset = mobile ? 4 : 16;
+  const gap = 12;
+
   return (
-    <View style={{ gap: 6 }}>
-      <FoldHead label={`更早的 · ${runs.length}${trimmed === null ? "" : `（共 ${trimmed} 次，只列了最近的）`}`} open={open} onPress={() => setOpen(!open)} />
-      {open ? (
-        <Card>
-          {runs.map((run, index) => (
-            <Row key={run.runId} run={run} now={now} last={index === runs.length - 1} onOpen={onOpen} />
-          ))}
-        </Card>
+    <View style={{ opacity: member.matched ? 1 : 0.65, backgroundColor: nested || expanded ? c.surface1 : c.surface0,
+      borderTopWidth: nested ? 0 : 1, borderTopColor: c.border }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={[word, flow, ordinal, result, when].filter(Boolean).join(" · ")}
+        onPress={() => onOpen(run.runId)}
+        style={({ pressed }) => ({ minHeight: mobile ? 66 : nested ? 46 : 58, justifyContent: "center", gap: 2,
+          paddingHorizontal: inset, backgroundColor: pressed ? c.surface2 : "transparent" })}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap }}>
+          <View style={{ flex: 1, flexDirection: "row", alignItems: "center", minWidth: 0, gap: mobile ? 7 : 9,
+            paddingLeft: nested ? (mobile ? 13 : 20) : 0, paddingRight: count ? countWidth : 0 }}>
+            {nested ? <View style={{ height: 14, width: 8, borderLeftWidth: 1, borderBottomWidth: 1, borderColor: c.border }} /> : null}
+            <Icon name={mark.icon} color={ui.tone(mark.tone)} size={mobile || nested ? 15 : 17} />
+            {ordinal ? <Text style={ui.styles.small}>{ordinal}</Text> : null}
+            <Text numberOfLines={1} style={[ui.styles.text, { flex: 1, minWidth: 0, fontSize: nested ? 13 : 14, fontWeight: nested ? "400" : "500" }]}>
+              <Highlight value={result} search={search} />
+            </Text>
+          </View>
+          {mobile ? null : (
+            <>
+              <Text numberOfLines={1} style={[ui.styles.muted, { width: COLS.flow }]}><Highlight value={flow} search={search} /></Text>
+              <Text style={[ui.styles.small, { width: COLS.date, fontVariant: ["tabular-nums"] }]}>{when}</Text>
+              <Text numberOfLines={1} style={[ui.styles.small, { width: COLS.duration, textAlign: "right" }]}>{duration}</Text>
+            </>
+          )}
+        </View>
+        {mobile ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: nested ? 36 : 22 }}>
+            <Text numberOfLines={1} style={[ui.styles.small, { flex: 1 }]}><Highlight value={flow + " · " + duration} search={search} /></Text>
+            <Text style={ui.styles.small}>{when}</Text>
+          </View>
+        ) : null}
+      </Pressable>
+      {count && onToggle ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={count}
+          accessibilityState={{ expanded }} onPress={onToggle}
+          style={({ pressed }) => ({
+            position: "absolute", right: mobile ? inset : inset + COLS.flow + COLS.date + COLS.duration + gap * 3,
+            top: mobile ? 3 : 7, height: 44, minWidth: chain?.complete ? 55 : 100, justifyContent: "center",
+            opacity: pressed ? 0.75 : 1,
+          })}>
+          <View style={{ flexDirection: "row", gap: 4, alignItems: "center", justifyContent: "center", alignSelf: "flex-end",
+            minHeight: 26, borderRadius: 6, paddingHorizontal: 6, backgroundColor: expanded ? ui.tint("accent") : c.surface2 }}>
+            <Text style={[ui.styles.small, expanded ? { color: c.accent } : null]}>{count}</Text>
+            <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={13} color={expanded ? c.accent : c.foregroundMuted} />
+          </View>
+        </Pressable>
       ) : null}
     </View>
   );
 }
 
-function Empty({ info, missing }: { info: LogDirInfo | null; missing: boolean }) {
+function Rail({ data, filters, onChange }: { data: Records | null; filters: RunFilters; onChange(value: RunFilters): void }) {
   const ui = useUi();
+  const c = ui.theme.colors;
+  const row = (label: string, count: number | undefined, flow?: string) => {
+    const selected = filters.flow === flow;
+    return (
+      <Pressable key={flow ?? ""} accessibilityRole="button" accessibilityState={{ selected }}
+        onPress={() => onChange({ ...filters, flow })}
+        style={({ pressed }) => ({ minHeight: 35, paddingHorizontal: 10, flexDirection: "row", gap: 6, alignItems: "center",
+          borderRadius: 7, backgroundColor: selected ? ui.tint("accent") : pressed ? c.surface2 : "transparent" })}>
+        {flow ? null : <Icon name="List" size={15} color={selected ? c.accent : c.foregroundMuted} />}
+        <Text style={[ui.styles.text, { flex: 1, minWidth: 0, color: selected ? c.accent : c.foreground,
+          fontWeight: selected ? "600" : "400", fontSize: 13 }]} numberOfLines={1}>{label}</Text>
+        <Text style={ui.styles.small}>{count}</Text>
+      </Pressable>
+    );
+  };
   return (
-    <Banner tone="neutral" icon="Inbox" title="还没跑过流程">
-      <Text style={ui.styles.text}>
-        {missing ? "还没有哪次流程在这里留下过记录；流程要是在别处跑的，到设置里指一下位置。" : "让 agent 或在终端里跑一次，这里就有了。"}
-      </Text>
-      {info ? <Text style={ui.styles.small}>{info.runsDir}</Text> : null}
-    </Banner>
+    <View style={{ width: RAIL_WIDTH, gap: 2 }}>
+      {row("全部运行", data?.total)}
+      {data?.flowTotals.length ? <Text style={[ui.styles.small, { marginTop: 14, marginBottom: 3, marginLeft: 10 }]}>按流程</Text> : null}
+      {data?.flowTotals.map(({ value, label, count }) => row(label, count, value))}
+    </View>
   );
 }
 
-function sentence(run: RunSummary, now: number): string {
-  if (run.status === "unreadable") return run.problem ?? RUN_STATUS_LABEL.unreadable;
-  return run.card ? rowSentence(run.card, now) : (run.hero?.title ?? RUN_STATUS_LABEL[run.status]);
-}
-
-/** The line: the flow and what tells this run from the others, then what it is doing or how it ended, then when. */
-export function Row({ run, now, last, onOpen }: { run: RunSummary; now: number; last: boolean; onOpen(runId: string): void }) {
+export function RunList({ cache, width, header, onOpen, onSettings }: {
+  cache: RecordsCache; width: number; header(total: number | undefined, onLeave: () => void): ReactNode; onOpen: OpenRecord; onSettings(): void;
+}) {
   const ui = useUi();
   const c = ui.theme.colors;
-  const mark = run.card ? markOf(run.card) : { icon: "CircleX", tone: "danger" as const };
-  const tone = mark.tone;
-  const when = whenOf(run.startedAt, now) ?? "—";
+  const mobile = width <= 690;
+  const rail = width > 1080;
+  const records = useRecords(cache);
+  const { data, filters, latest, error, pageError } = records;
+  const globals = latest?.state === "ok" ? latest : data?.state === "ok" ? data : null;
+  const now = useNow(Boolean(globals?.active.length), 10_000);
+  const scroll = useRef<NativeScrollView>(null);
+  const restore = useRef(cache.scroll);
+  const position = useRef(cache.scroll);
+  const horizontal = mobile ? 16 : 0;
+  const scrollRange = useRef(0);
+  const viewport = useRef(0);
+  const restoreScroll = () => {
+    if (restore.current <= 0 || viewport.current <= 0 || scrollRange.current <= viewport.current) return;
+    scroll.current?.scrollTo({ y: Math.min(restore.current, scrollRange.current - viewport.current), animated: false });
+    restore.current = 0;
+  };
+  const rememberPosition = () => {
+    const webNode = ui.routes ? scroll.current?.getScrollableNode() : null;
+    cache.scroll = typeof webNode?.scrollTop === "number" ? webNode.scrollTop : position.current;
+  };
+  const open: OpenRecord = (runId, node) => {
+    rememberPosition();
+    onOpen(runId, node);
+  };
+  const change = (next: RunFilters) => {
+    records.setFilters(next);
+    restore.current = 0;
+    position.current = 0;
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  };
+  let month = "";
+  const fresh = data?.state === "ok" && globals && globals.snapshot !== data.snapshot;
+  const filtered = Boolean(filters.flow || filters.status || filters.affair || filters.text.trim() || filters.from !== undefined || filters.until !== undefined);
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${run.flowName ?? run.runId}，${sentence(run, now)}`}
-      onPress={() => onOpen(run.runId)}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "flex-start",
-        gap: 10,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        borderBottomWidth: last ? 0 : 1,
-        borderBottomColor: c.border,
-        backgroundColor: pressed ? c.surface2 : "transparent",
-      })}
-    >
-      <Icon name={mark.icon} size={14} color={ui.tone(tone)} />
-      <View style={{ flex: 1, minWidth: 0, flexDirection: ui.compact ? "column" : "row", alignItems: ui.compact ? "stretch" : "baseline", gap: ui.compact ? 2 : 12 }}>
-        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8, flexShrink: 1 }}>
-          <Text style={[ui.styles.strong, { flexShrink: 0 }]} numberOfLines={1}>
-            {run.flowName ?? "（不是流程记录）"}
-          </Text>
-          <Text style={[ui.styles.muted, { flexShrink: 1 }]} numberOfLines={1}>
-            {run.affairLabel ?? run.inputLabel ?? shortId(run.runId)}
-          </Text>
-        </View>
-        <Text
-          style={{ flex: ui.compact ? undefined : 1, color: tone === "neutral" || tone === "success" ? c.foregroundMuted : ui.tone(tone), fontSize: 13 }}
-          numberOfLines={1}
-        >
-          {sentence(run, now)}
-        </Text>
+    <ScrollView ref={scroll} style={ui.styles.screen} contentContainerStyle={{ paddingBottom: 44 }}
+      stickyHeaderIndices={[2]} keyboardShouldPersistTaps="handled" scrollEventThrottle={32}
+      onLayout={(event) => { viewport.current = event.nativeEvent.layout.height; restoreScroll(); }}
+      onContentSizeChange={(_width, height) => { scrollRange.current = height; restoreScroll(); }}
+      onScroll={({ nativeEvent }) => {
+        const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
+        position.current = contentOffset.y;
+        if (!pageError && contentSize.height - contentOffset.y - layoutMeasurement.height < 240) void records.more();
+      }}>
+      <View style={{ paddingHorizontal: horizontal }}>{header(globals?.total, rememberPosition)}</View>
+      <View style={{ paddingHorizontal: horizontal, paddingTop: mobile ? 14 : 22, paddingBottom: mobile ? 8 : 16, gap: 10 }}>
+        {error ? (
+          <Banner tone="warning" icon="TriangleAlert" title={data?.state === "ok" ? "刷新失败，下面是上次读取的运行记录" : "读不到运行记录"}>
+            {data?.state === "ok" ? <Text style={ui.styles.small}>{whenOf(new Date(data.asOf).toISOString(), now)} · {data.total} 次</Text> : null}
+            <Text style={ui.styles.small} selectable>{error}</Text>
+            <Button small label="重试" onPress={records.refresh} />
+          </Banner>
+        ) : null}
+        {fresh ? <View style={[ui.styles.row, { justifyContent: "space-between" }]}>
+          <Text style={ui.styles.small}>运行记录有更新</Text>
+          <Button small label="刷新列表" onPress={records.refresh} />
+        </View> : null}
+        {globals ? <RunSummaryPanel data={globals} mobile={mobile} stacked={width <= 880} now={now} onOpen={open} /> : null}
       </View>
-      <Text style={[ui.styles.small, { marginTop: 2 }]}>{when}</Text>
-    </Pressable>
+      <View style={{ backgroundColor: c.surface0, paddingTop: 4, paddingBottom: mobile ? 8 : 12, paddingRight: horizontal,
+        paddingLeft: rail ? RAIL_WIDTH + RAIL_GAP : horizontal }}>
+        <RunFiltersBar data={data?.state === "ok" ? data : globals} filters={filters} rail={rail} mobile={mobile} onChange={change} />
+      </View>
+      <View style={{ flexDirection: "row", gap: RAIL_GAP, paddingHorizontal: horizontal }}>
+        {rail ? <Rail data={data?.state === "ok" ? data : globals} filters={filters} onChange={change} /> : null}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          {!data && !error ? <Text style={ui.styles.muted}>正在读取运行记录……</Text> : null}
+          {data && data.state !== "ok" ? (
+            <Banner tone={data.state === "missing" ? "neutral" : "warning"} icon="FolderX"
+              title={data.state === "missing" ? "还没有运行记录" : "读不到运行记录"}>
+              <Text style={ui.styles.small} selectable>{data.detail}</Text>
+              <Button small label="设置" onPress={onSettings} />
+            </Banner>
+          ) : null}
+          {data?.state === "ok" ? (
+            <>
+              <FilterTags data={data} filters={filters} onChange={change} />
+              {data.chains.length ? (
+                <View style={{ borderWidth: mobile ? 0 : 1, borderColor: c.border, borderRadius: mobile ? 0 : 12, overflow: "hidden" }}>
+                  {mobile ? null : <View style={{ height: 37, paddingHorizontal: 16, gap: 12, alignItems: "center",
+                    backgroundColor: c.surface1, flexDirection: "row" }}>
+                    <Text style={[ui.styles.small, { flex: 1 }]}>
+                      结果{filtered ? "" : " · " + data.matchedChains + " 件 · " + data.matchedRuns + " 次"}
+                    </Text>
+                    <Text style={[ui.styles.small, { width: COLS.flow }]}>流程</Text>
+                    <Text style={[ui.styles.small, { width: COLS.date }]}>开始时间 ↓</Text>
+                    <Text style={[ui.styles.small, { width: COLS.duration, textAlign: "right" }]}>用时</Text>
+                  </View>}
+                  {data.chains.map((chain) => {
+                    const thisMonth = monthOf(chain.head.run.startedAt);
+                    const boundary = month && month !== thisMonth;
+                    month = thisMonth;
+                    const expanded = cache.expanded.get(chain.key) ?? Boolean(chain.members);
+                    const members = cache.members.get(chain.key) ?? chain.members;
+                    const memberError = records.memberErrors[chain.key];
+                    return <Fragment key={chain.key}>
+                      {boundary ? <Text style={[ui.styles.small, { backgroundColor: c.surface1, paddingHorizontal: 16, paddingVertical: 7 }]}>{thisMonth}</Text> : null}
+                      <RecordRow member={chain.head} chain={chain} expanded={expanded} mobile={mobile} now={now}
+                        search={filters.text} onOpen={open} onToggle={() => records.toggle(chain)} />
+                      {expanded ? (
+                        members ? members.filter(({ run }) => run.runId !== chain.head.run.runId).map((member) =>
+                          <RecordRow key={member.run.runId} member={member} nested mobile={mobile} now={now} search={filters.text} onOpen={open} />)
+                          : <View style={{ padding: 12, gap: 5 }}>
+                            <Text style={ui.styles.small}>{memberError || "正在读取运行……"}</Text>
+                            {memberError ? <Button small label="重试" onPress={() => void records.loadMembers(chain)} /> : null}
+                          </View>
+                      ) : null}
+                    </Fragment>;
+                  })}
+                </View>
+              ) : <Text style={[ui.styles.muted, { paddingTop: 32, textAlign: "center" }]}>
+                {data.total ? "没有符合条件的运行" : "还没有运行记录"}
+              </Text>}
+              {data.next !== null && <View style={{ alignItems: "center", gap: 6, paddingTop: 15 }}>
+                {pageError ? <Text style={ui.styles.small}>{pageError}</Text> : null}
+                <Button label={pageError ? "重试加载" : "加载更多"} onPress={() => void records.more()} />
+              </View>}
+            </>
+          ) : null}
+        </View>
+      </View>
+    </ScrollView>
   );
 }

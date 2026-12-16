@@ -1,12 +1,13 @@
 import type { PaseoApi } from "@getpaseo/client";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { approvalConversationRpc, listFlowsRpc, listRunsRpc, readCardRpc, readRunRpc, resultSummaryRpc, runHistoryRpc, statusRpc, RUN_ID, RUN_LIST_LIMIT, type CardsState } from "./shared/rpc";
+import { approvalConversationRpc, listFlowsRpc, listRunsRpc, queryRunsRpc, readCardRpc, readRunRpc, resultSummaryRpc, runHistoryRpc, statusRpc, RUN_ID, type CardsState } from "./shared/rpc";
 import { settingsDefinition, type Settings } from "./shared/settings";
 import { createCatalog, getResultSummary } from "./server/catalog";
 import { flowRows } from "./server/flows";
 import { createCardFeed, readCard, startCardFeed } from "./server/cards";
 import { defaultHome, resolveLogDir } from "./server/logdir";
 import { createRunIndex, readRun } from "./server/runs";
+import { createRunQuery, emptyQuery } from "./server/query";
 import { approvalConversation } from "./server/approval";
 
 // Read-only toward the runs: this side lists and reads <logDir>/runs/*.jsonl and nothing else.
@@ -21,6 +22,7 @@ const NO_TIMELINE =
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(settingsDefinition);
   const index = createRunIndex();
+  const query = createRunQuery(index.all);
   const catalog = createCatalog();
   // COMPAT(server.paseo): a fork-only extension point until upstream lands its own shape.
   const paseo = (server as PluginServerContext & { readonly paseo?: PaseoApi }).paseo;
@@ -78,12 +80,21 @@ export default function contribute(server: PluginServerContext) {
     return { ...listed, logDir: resolved.info, staleMs };
   });
 
+  server.handle(queryRunsRpc, async (request) => {
+    const { resolved, staleMs } = await where();
+    if (!resolved.ok) return { ...emptyQuery("config", resolved.detail, Date.now()), logDir: null };
+    return { ...await query(resolved.info.runsDir, staleMs, request), logDir: resolved.info };
+  });
+
   server.handle(listFlowsRpc, async () => {
     const values = await current();
     const { resolved, staleMs } = await where();
     // The runs only say how each flow has gone; a log directory that cannot be read does not stop the list of flows.
-    const runs = resolved.ok ? await index.list(resolved.info.runsDir, RUN_LIST_LIMIT, staleMs).catch(() => null) : null;
-    return { ...flowRows(await catalog.get(values.orchPath), runs?.runs ?? []), orchPath: values.orchPath.trim() || null };
+    const [definitions, runs] = await Promise.all([
+      catalog.get(values.orchPath), resolved.ok ? index.all(resolved.info.runsDir, staleMs) : null,
+    ]);
+    const runStatsIssue = !resolved.ok ? resolved.detail : runs && runs.state !== "ok" ? runs.detail : undefined;
+    return { ...flowRows(definitions, runs?.runs ?? []), orchPath: values.orchPath.trim() || null, runStatsIssue };
   });
 
   server.handle(readRunRpc, async ({ runId, offset, probe }) => {

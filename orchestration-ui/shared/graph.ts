@@ -205,19 +205,28 @@ export function headline(call: CallState, status: RunStatus): string | null {
   return null;
 }
 
+const INPUT_TITLES = ["question", "topic", "task", "title", "goal", "subject", "query", "prompt", "name"];
+
+export function inputTitle(input: unknown): string | null {
+  if (typeof input === "string") return input || null;
+  if (!isObj(input)) return null;
+  for (const key of INPUT_TITLES) if (typeof input[key] === "string" && input[key]) return input[key] as string;
+  return null;
+}
+
 /** The input value that best tells this run from the others: a ticket number, a question. */
 export function inputLabel(start: RunStart | null): string | null {
   const input = start?.input;
   if (!isObj(input)) return typeof input === "string" && input ? trunc(input, 40) : null;
   const numbered = ["ticket", "issue", "pr", "bug", "id"];
-  const worded = ["question", "topic", "task", "title", "goal", "subject", "query", "prompt", "name"];
   for (const key of numbered) {
     const value = input[key];
     if ((typeof value === "string" && value) || typeof value === "number") {
       return /^\d+$/.test(String(value)) ? `#${value}` : trunc(String(value), 40);
     }
   }
-  for (const key of worded) if (typeof input[key] === "string" && input[key]) return trunc(input[key] as string, 40);
+  const title = inputTitle(input);
+  if (title) return trunc(title, 40);
   // Otherwise the first plain value, in the order the flow declared its inputs.
   const declared = isObj(start?.flow.inputs) && isObj(start!.flow.inputs.properties) ? Object.keys(start!.flow.inputs.properties) : [];
   const keys = [...declared, ...Object.keys(input).filter((key) => !declared.includes(key))];

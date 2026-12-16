@@ -1,6 +1,7 @@
 import { Icon, ScrollView } from "@getpaseo/plugin/client/react-native";
 import { useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
+import { markOf, stateWord } from "../shared/bar";
 import type { RunCard } from "../shared/card";
 import { formatUsd, GATE_OUTCOME_LABEL } from "../shared/format";
 import type { Hero } from "../shared/graph";
@@ -12,6 +13,7 @@ import { follow } from "./affair";
 import { ApprovalButton } from "./approval";
 import { GATE_TONE } from "./looks";
 import { CopyButton, LinkButton, useUi } from "./ui";
+import { startMinute } from "./run-list";
 
 type Source = (seq: number) => void;
 type Item = NonNullable<ResultSummary["unfinished"]>[number];
@@ -75,6 +77,59 @@ function FileItem({ item, onSource }: { item: Item; onSource: Source }) {
   );
 }
 
+function ResultLink({ text, url }: { text: string; url: string }) {
+  const ui = useUi();
+  const domain = new URL(url).hostname;
+  return (
+    <Pressable accessibilityRole="link" accessibilityLabel={text} accessibilityHint={domain}
+      onPress={() => follow({ kind: "url", url }, null)} style={({ pressed }) => ({
+        flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 8, minHeight: 44, flexShrink: 1,
+        borderColor: ui.theme.colors.border, borderWidth: 1, borderRadius: 8, paddingHorizontal: 11,
+        backgroundColor: pressed ? ui.theme.colors.surface2 : ui.theme.colors.surface0,
+      })}>
+      <Text style={[ui.styles.strong, { color: ui.theme.colors.accent, flexShrink: 1 }]} numberOfLines={1}>{text}</Text>
+      {text !== domain ? <Text style={ui.styles.small}>{domain}</Text> : null}
+      <Icon name="ExternalLink" size={14} color={ui.theme.colors.accent} />
+    </Pressable>
+  );
+}
+
+function GenericResult({ result, compact }: { result: ReturnType<typeof fallbackResult>; compact: boolean }) {
+  const ui = useUi();
+  const c = ui.theme.colors;
+  const revision = /\b(?:r\d+|v?\d+\.\d+\.\d+)\b/;
+  const big = { color: c.foreground, fontSize: compact ? 21 : 25, fontWeight: "600" as const };
+  const isRevision = (parts: typeof result.lines[number]) => parts.length === 1 && !parts[0]!.url &&
+    parts[0]!.text.length <= 64 && revision.test(parts[0]!.text);
+  const hasVersion = result.lines.some(isRevision);
+  const last = result.lines.at(-1);
+  const link = hasVersion && last?.length === 1 && last[0]?.url ? last[0] : null;
+  const lines = link ? result.lines.slice(0, -1) : result.lines;
+  const sections: Array<typeof lines> = [];
+  for (const parts of lines) {
+    const previous = sections.at(-1);
+    if (previous?.[0] && isRevision(previous[0]) && isRevision(parts)) previous.push(parts);
+    else sections.push([parts]);
+  }
+  return (
+    <View style={{ flexDirection: compact ? "column" : "row", gap: 12, alignItems: compact ? "stretch" : "center" }}>
+      <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 6 }}>
+        {result.conclusion ? <Text selectable accessibilityRole="header" style={big}>{result.conclusion}</Text> : null}
+        {sections.map((section, index) => (
+          <View key={index} style={[ui.styles.row, { columnGap: section.length > 1 ? 18 : 6, rowGap: 5 }]}>
+            {section.map((parts, line) => parts.map(({ text, url }, part) => {
+              const key = line + ":" + part;
+              return url ? <ResultLink key={key} text={text} url={url} />
+                : <Text key={key} selectable style={[isRevision(parts) ? big : ui.styles.muted, { flexShrink: 1 }]}>{text}</Text>;
+            }))}
+          </View>
+        ))}
+      </View>
+      {link?.url ? <ResultLink text={link.text} url={link.url} /> : null}
+    </View>
+  );
+}
+
 export function RunOverview({ run, status, now, top, card, summary, compact, onSource, onSelect }: {
   run: RunState; status: RunStatus; now: number; top: Hero | null; summary: ResultSummary | null;
   compact: boolean; onSource: Source; onSelect(key: string): void;
@@ -85,7 +140,7 @@ export function RunOverview({ run, status, now, top, card, summary, compact, onS
   const fallback = fallbackResult(run, top, status);
   const detail = summary?.statusDetail ?? fallback.detail;
   const next = summary?.next;
-  const showNext = next || card?.gate || (status !== "done" && status !== "running" && status !== "starting");
+  const showNext = next || card?.gate || fallback.resume;
   const pad = { paddingVertical: compact ? 16 : 25, paddingHorizontal: compact ? 18 : 30 };
   const resultColumn = { flex: compact ? undefined : 1, flexBasis: !compact && showNext ? "59.7%" as const : undefined, minWidth: 0 };
   const otherColumn = { flex: compact ? undefined : 1, flexBasis: compact ? undefined : "40.3%" as const, minWidth: 0 };
@@ -101,22 +156,9 @@ export function RunOverview({ run, status, now, top, card, summary, compact, onS
         borderRadius: compact ? 14 : 16, backgroundColor: c.surface1,
       }}>
         <View style={[resultColumn, pad, { gap: 4 }]} accessibilityRole="summary">
-          <Text selectable accessibilityRole="header" style={{ color: c.foreground, fontSize: compact ? 26 : 32, fontWeight: "700" }}>
-            {summary?.conclusion ?? fallback.conclusion}
-          </Text>
-          {!summary ? fallback.lines.map((parts, index) => (
-            <View key={index} style={[ui.styles.row, { flexWrap: "wrap", gap: 4, minHeight: 23 }]}>
-              {parts.map(({ text, url }, index) => url ? (
-                <Pressable key={index} accessibilityRole="link" accessibilityHint={new URL(url).hostname}
-                  onPress={() => follow({ kind: "url", url }, null)} style={[ui.styles.row, { flexShrink: 1, gap: 4 }]}>
-                  <Icon name="ExternalLink" size={13} color={c.accent} />
-                  <Text style={[ui.styles.text, { color: c.accent }]}>{text}</Text>
-                </Pressable>
-              ) : run.end && status === "done" && parts.length === 1 && /\b(?:r\d+|v?\d+\.\d+\.\d+)\b/.test(text) && [...text].length <= 56 ? (
-                <LinkButton key={index} icon="Package" label={text} onPress={() => onSelect("@end")} />
-              ) : <Text key={index} selectable style={[ui.styles.muted, { flexShrink: 1 }]}>{text}</Text>)}
-            </View>
-          )) : null}
+          {summary ? <Text selectable accessibilityRole="header" style={{ color: c.foreground, fontSize: compact ? 26 : 32, fontWeight: "700" }}>
+            {summary.conclusion}
+          </Text> : <GenericResult result={fallback} compact={compact} />}
           {detail ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Icon name={status === "stopped" ? "Clock" : "Info"} size={16} color={ui.tone(tone)} />
@@ -155,7 +197,7 @@ export function RunOverview({ run, status, now, top, card, summary, compact, onS
         {showNext ? (
           <View style={[otherColumn, pad, columnBorder, { gap: compact ? 8 : 12 }]}>
             <Text accessibilityRole="header" style={[ui.styles.heading, { fontSize: compact ? 16 : 18 }]}>
-              {next?.title ?? (card?.gate ? "等你批准" : "下一步")}
+              {next?.title ?? (card?.gate ? "审批" : "下一步")}
             </Text>
             {next ? (
               <>
@@ -172,22 +214,16 @@ export function RunOverview({ run, status, now, top, card, summary, compact, onS
               </>
             ) : fallback.resume ? (
               <>
-                <Text style={ui.styles.text} selectable>{fallback.resume.from ? `记录的接续位置：${fallback.resume.from}` : "记录有接续位置，具体位置未知。"}</Text>
-                <Text style={ui.styles.text} selectable>{status === "lost" ? "先确认原来的运行已停止，以及停下的步骤有没有完成。"
-                  : "先确认是否已有后续运行，以及停下的步骤有没有完成。"}</Text>
-                {approvalsOf(run).some(({ verdict }) => verdict?.outcome === "expired") ? (
-                  <Text style={ui.styles.text}>过期的审批需要在新卡上重新确认。</Text>
-                ) : null}
+                {fallback.resume.from ? <Text style={ui.styles.text} selectable>{fallback.resume.from}</Text> : null}
                 <Text style={ui.styles.muted} selectable>{
                   run.start?.affair?.link?.plugin === "affairs" ? "事项 › 进展 › 接着跑"
                     : run.start?.caller ? "回发起流程的对话，请负责的人核对后接着跑。" : "请负责这次运行的人核对后接着跑。"
                 }</Text>
               </>
-            ) : !card?.gate ? (
-              <Text style={ui.styles.muted}>{run.end?.resumeRecorded ? "这次没有可接续的位置。"
-                : "能否接着跑未知，请负责的人先确认已经做到哪一步。"}</Text>
-            ) : null}
-            {card?.gate?.carrierAgentId && !card.remote ? <ApprovalButton runId={card.runId} callId={card.gate.callId} /> : null}
+            ) : card?.gate ? <Text style={ui.styles.text}>{card.gate.title}</Text> : null}
+            {card?.gate ? card.gate.carrierAgentId && !card.remote
+              ? <ApprovalButton runId={card.runId} callId={card.gate.callId} onUnavailable={() => onSelect(card.gate!.callId)} />
+              : <LinkButton icon="FileText" label="看审批出处" onPress={() => onSelect(card.gate!.callId)} /> : null}
           </View>
         ) : null}
       </View>
@@ -217,28 +253,41 @@ export function RunHistory({ history, runId, run, status, now, onOpenRun }: {
     usd: cost.usd, partial: cost.partial, estimated: cost.estimated,
   }];
   const totals = historyTotals(attempts, history.complete);
-  const ordinal = history.complete ? `第 ${attempts.length} 次运行` : `已找到 ${attempts.length} 次运行`;
+  const label = history.complete ? `此前 ${history.prior.length} 次` : `只找到 ${attempts.length} 次`;
+  const price = totals.usd === null ? "费用未知" : (totals.partial ? "部分费用" : "费用") +
+    (totals.estimated ? "约 " : " ") + formatUsd(totals.usd);
+  const caption = `共 ${attempts.length} 次 · ${totals.incompleteTime ? "部分用时" : "合计"} ${overviewDuration(totals.duration)} · ${price}`;
+  const [open, setOpen] = useState(false);
   return (
-    <View style={[ui.styles.card, { gap: 6 }]}>
-      <Text accessibilityRole="header" style={ui.styles.heading}>{ordinal}</Text>
-      <Text style={ui.styles.text}>合计用时 {overviewDuration(totals.duration)}{totals.incompleteTime ? "（部分运行）" : ""}</Text>
-      <Text style={ui.styles.muted}>
-        {totals.partial ? "已知费用" : "合计费用"} {totals.usd === null ? "未知" : `${totals.estimated ? "约 " : ""}${formatUsd(totals.usd)}`}
-        {totals.usd !== null && totals.partial ? `（${totals.priced} 次有记录，总费用未知）` : ""}
-      </Text>
-      <Expand label="此前的运行" icon="History" color={ui.theme.colors.foreground}>
-        {!history.complete ? <Text style={ui.styles.muted}>有更早的运行记录无法读取。</Text> : null}
+    <View style={[ui.styles.card, { paddingVertical: 3, gap: 0 }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)} style={[ui.styles.row, { minHeight: 46, gap: 8 }]}>
+        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={15} color={ui.theme.colors.foregroundMuted} />
+        <Text style={ui.styles.strong}>{label}</Text>
+        {history.prior.slice(-5).map((attempt) => {
+          const mark = markOf(attempt);
+          return <Icon key={attempt.runId} name={mark.icon} size={13} color={ui.tone(mark.tone)} />;
+        })}
+        <Text style={[ui.styles.small, { marginLeft: ui.compact ? 0 : "auto", flexShrink: 1 }]}>{caption}</Text>
+      </Pressable>
+      {open ? <>
         {history.prior.map((attempt, index) => {
           const title = history.complete ? `第 ${index + 1} 次运行` : "更早的运行";
+          const mark = markOf(attempt);
+          const duration = Date.parse(attempt.endedAt ?? "") - Date.parse(attempt.startedAt ?? "");
           return (
-            <View key={attempt.runId} style={{ gap: 2 }}>
-              {onOpenRun ? <LinkButton icon="ArrowUpRight" label={title} onPress={() => onOpenRun(attempt.runId)} />
-                : <Text style={ui.styles.strong}>{title}</Text>}
-              <Text style={ui.styles.muted} selectable>{attempt.reason ?? "停在哪未知"}</Text>
-            </View>
+            <Pressable key={attempt.runId} accessibilityRole={onOpenRun ? "button" : undefined} disabled={!onOpenRun}
+              accessibilityLabel={title} onPress={() => onOpenRun?.(attempt.runId)} style={{ flexDirection: "row", gap: 8, alignItems: "center",
+                minHeight: 46, borderTopWidth: 1, borderColor: ui.theme.colors.border }}>
+              <Icon name={mark.icon} size={15} color={ui.tone(mark.tone)} />
+              <Text style={ui.styles.small}>{title}</Text>
+              <Text style={[ui.styles.muted, { flex: 1 }]} numberOfLines={1}>{attempt.reason ?? stateWord(attempt)}</Text>
+              <Text style={ui.styles.small}>{startMinute(attempt.startedAt)}</Text>
+              {!ui.compact ? <Text style={[ui.styles.small, { width: 90, textAlign: "right" }]}>{overviewDuration(duration)}</Text> : null}
+            </Pressable>
           );
         })}
-      </Expand>
+      </> : null}
     </View>
   );
 }
@@ -255,7 +304,6 @@ function Approvals({ run, status, now, summary, onSelect }: {
     <View style={{ gap: 12 }}>
       <View style={[ui.styles.row, { justifyContent: "space-between" }]}>
         <Text style={[ui.styles.heading, { fontSize: 18 }]} accessibilityRole="header">{notes.size ? "审批与返工" : "审批经过"}</Text>
-        {approvals.length > 0 ? <Text style={ui.styles.muted}>等待时间</Text> : null}
       </View>
       {approvals.length === 0 ? <Text style={ui.styles.muted}>没有审批记录</Text> : null}
       {approvals.map(({ call, title, verdict }, index) => {
@@ -264,6 +312,12 @@ function Approvals({ run, status, now, summary, onSelect }: {
         const icon = outcome === "allowed" ? "Check" : outcome === "denied" ? "Undo2" : "Clock";
         const note = notes.get(call.callId);
         const reason = note?.note ?? (note && outcome === "expired" ? null : verdict?.reason);
+        const asked = verdict?.askedAt ?? call.startedAt;
+        const decided = verdict?.decidedAt;
+        const word = outcome ? GATE_OUTCOME_LABEL[outcome] ?? "结果未知" : pending.has(call) ? "等待答复" : "结果未知";
+        const timing = [asked ? startMinute(asked) + " 提出" : null,
+          decided ? startMinute(decided) + " 答复" : null, verdict?.waitedMs != null ? overviewDuration(verdict.waitedMs) : null]
+          .filter(Boolean).join(" · ");
         return (
           <View key={call.callId} style={{ position: "relative" }}>
             {index < approvals.length - 1 ? (
@@ -272,19 +326,17 @@ function Approvals({ run, status, now, summary, onSelect }: {
             <Pressable
               accessibilityRole="button"
               onPress={() => onSelect(call.callId)}
-              style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}
+              style={{ flexDirection: "row", alignItems: "flex-start", gap: 10, minHeight: 44 }}
             >
               <View style={{ width: 25, height: 25, borderRadius: 13, backgroundColor: ui.tint(tone, 0.16), alignItems: "center", justifyContent: "center" }}>
                 <Icon name={icon} size={15} color={ui.tone(tone)} />
               </View>
               <View style={{ flex: 1, minWidth: 0, gap: 3, paddingTop: 2 }}>
                 <Text style={ui.styles.strong}>{note?.label ?? title}</Text>
-                {!note ? <Text style={[ui.styles.small, { color: ui.tone(tone) }]}>
-                  {outcome ? GATE_OUTCOME_LABEL[outcome] ?? "结果未知" : pending.has(call) ? "等待答复" : "结果未知"}
-                </Text> : null}
+                {timing ? <Text style={ui.styles.small}>{timing}</Text> : null}
                 {reason ? <Text style={ui.styles.muted} selectable>{reason}</Text> : null}
               </View>
-              <Text style={[ui.styles.muted, { paddingTop: 2 }]}>{overviewDuration(verdict?.waitedMs ?? null)}</Text>
+              {!note ? <Text style={[ui.styles.small, { color: ui.tone(tone), paddingTop: 3 }]}>{word}</Text> : null}
             </Pressable>
           </View>
         );
@@ -296,21 +348,20 @@ function Approvals({ run, status, now, summary, onSelect }: {
 function TimeAndCost({ run, status, now, summary }: { run: RunState; status: RunStatus; now: number; summary: ResultSummary | null }) {
   const ui = useUi();
   const c = ui.theme.colors;
-  const { total, waiting, rest, percent } = elapsedOf(run, status, now);
+  const { total, waiting, percent } = elapsedOf(run, status, now);
   const cost = overviewCost(run);
   const ids = summary?.costLabel?.callIds ?? [];
   const matches = ids.length > 0 && ids.length === cost.callIds.length && cost.callIds.every((id) => ids.includes(id));
   const warning = ui.tone("warning");
-  const remaining = c.foregroundMuted;
   const row = [ui.styles.row, { justifyContent: "space-between" as const }];
   return (
     <View style={{ gap: 7 }}>
       <View style={[row, { marginBottom: 6 }]}>
-        <Text style={[ui.styles.heading, { fontSize: 18 }]} accessibilityRole="header">用时与费用</Text>
-        <Text style={ui.styles.muted}>{run.end ? "共 " : "已跑 "}{overviewDuration(total)}</Text>
+        <Text style={[ui.styles.heading, { fontSize: 18 }]} accessibilityRole="header">本次用时</Text>
+        <Text style={ui.styles.strong}>{overviewDuration(total)}</Text>
       </View>
       {percent !== null ? (
-        <View style={{ height: 11, borderRadius: 4, backgroundColor: remaining, overflow: "hidden", marginBottom: 5 }}>
+        <View style={{ height: 9, borderRadius: 4, backgroundColor: c.surface2, overflow: "hidden", marginBottom: 5 }}>
           <View style={{ width: `${percent}%`, height: "100%", backgroundColor: warning }} />
         </View>
       ) : null}
@@ -321,13 +372,6 @@ function TimeAndCost({ run, status, now, summary }: { run: RunState; status: Run
           <Text style={{ color: warning, fontWeight: "700" }}>{percent === null ? "未知" : `${percent.toFixed(1)}%`}</Text>
         </View>
         <Text style={ui.styles.text}>{overviewDuration(waiting)}</Text>
-      </View>
-      <View style={row}>
-        <View style={ui.styles.row}>
-          <View style={{ width: 9, height: 9, backgroundColor: remaining, borderRadius: 2 }} />
-          <Text style={ui.styles.text}>其余时间</Text>
-        </View>
-        <Text style={ui.styles.text}>{overviewDuration(rest)}</Text>
       </View>
       <View style={{ borderTopWidth: 1, borderTopColor: c.border, marginTop: 12, paddingTop: 14, gap: 3 }}>
         <View style={row}>

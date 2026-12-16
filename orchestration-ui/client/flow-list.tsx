@@ -1,111 +1,95 @@
-import { useState } from "react";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/react-native";
+import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
-import { isBroken, sortFlows, standing } from "../shared/flows";
-import { flowStanding, whenOf } from "../shared/page";
+import { markOf, stateWord } from "../shared/bar";
+import { sortFlows, standing } from "../shared/flows";
 import type { FlowRow } from "../shared/rpc";
-import { useFlowList } from "./data";
-import { Badge, Banner, Card, FoldHead, useUi } from "./ui";
+import type { FlowList as FlowData } from "./data";
+import { SearchBox } from "./run-filters";
+import { startMinute } from "./run-list";
+import { Banner, Button, useUi } from "./ui";
 
-// The flows that exist, folded under the runs: 全部流程 · 16. A line is the flow's name and how its newest run
-// went -- "停了 · 10-30 · 7 次". What it is for, its phases, inputs and command are on its own page.
-
-export function FlowList({ now, onOpen, onSettings }: { now: number; onOpen(name: string): void; onSettings(): void }) {
+export function FlowList({ data, error, mobile, search, header, onSearch, onOpen, onSettings }: {
+  data: FlowData | null; error: string | null; mobile: boolean; search: string; header: ReactNode;
+  onSearch(value: string): void; onOpen(name: string): void; onSettings(): void;
+}) {
   const ui = useUi();
-  const { data, error } = useFlowList();
-  const [open, setOpen] = useState(false);
-  if (!data) {
-    return error ? (
-      <Banner tone="danger" icon="TriangleAlert" title="读不到有哪些流程">
-        <Text style={ui.styles.muted} selectable>
-          {error}
-        </Text>
-      </Banner>
-    ) : null;
-  }
-  const flows = sortFlows(data.flows);
+  const c = ui.theme.colors;
+  const terms = search.toLowerCase().trim().split(/\s+/);
+  const flows = data ? sortFlows(data.flows).filter(({ name, description }) =>
+    terms.every((term) => (name + " " + description).toLowerCase().includes(term))) : [];
   return (
-    <View style={{ gap: 6 }}>
-      {data.state === "fallback" ? (
+    <ScrollView style={ui.styles.screen} contentContainerStyle={{ paddingHorizontal: mobile ? 16 : 0, paddingBottom: 44, gap: 15 }} keyboardShouldPersistTaps="handled">
+      {header}
+      <View style={{ flexDirection: "row", maxWidth: 440, marginTop: mobile ? 0 : 7 }}>
+        <SearchBox value={search} label="搜流程名、说明" height={mobile ? 44 : 36} onChange={onSearch} />
+      </View>
+      {data?.state === "fallback" ? (
         <Banner tone="warning" icon="TriangleAlert" title="只列得出跑过的流程">
-          <Text style={ui.styles.text} selectable>
-            {data.detail}
-          </Text>
-          <Pressable accessibilityRole="button" onPress={onSettings}>
-            <Text style={[ui.styles.small, { color: ui.theme.colors.accent }]}>在设置里填 orchPath</Text>
-          </Pressable>
+          <Text style={ui.styles.small} selectable>{data.detail}</Text>
+          <Button small label="设置 orchPath" onPress={onSettings} />
         </Banner>
       ) : null}
-      {error ? (
-        <Text style={[ui.styles.small, { color: ui.tone("danger") }]} selectable>
-          刷新失败，下面是上一次读到的：{error}
-        </Text>
+      {error || data?.runStatsIssue ? (
+        <Banner tone="warning" icon="TriangleAlert" title={error && data ? "目录刷新失败，下面是上次读取的目录" : "流程统计暂不可用"}>
+          <Text style={ui.styles.small} selectable>{error ?? data?.runStatsIssue}</Text>
+        </Banner>
       ) : null}
-      <FoldHead label={`全部流程 · ${flows.length}`} open={open} onPress={() => setOpen(!open)} />
-      {open ? (
-        flows.length === 0 ? (
-          <Text style={ui.styles.muted}>{data.state === "ok" ? "运行时没有找到流程。" : "还没有跑过流程。"}</Text>
-        ) : (
-          <Card>
-            {flows.map((flow, index) => (
-              <Row key={`${flow.name}:${flow.file ?? ""}`} flow={flow} now={now} last={index === flows.length - 1} onOpen={onOpen} />
-            ))}
-          </Card>
-        )
+      {!data && !error ? <Text style={ui.styles.muted}>正在读取流程目录……</Text> : null}
+      {data && !flows.length ? <Text style={ui.styles.muted}>{search ? "没有符合条件的流程" : "没有读取到流程"}</Text> : null}
+      {flows.length ? (
+        <View style={{ borderWidth: mobile ? 0 : 1, borderColor: c.border, borderRadius: mobile ? 0 : 12, overflow: "hidden" }}>
+          {mobile ? null : <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, gap: 14, height: 37, backgroundColor: c.surface1 }}>
+            <Text style={[ui.styles.small, { width: 166 }]}>流程</Text>
+            <Text style={[ui.styles.small, { flex: 1 }]}>说明</Text>
+            <Text style={[ui.styles.small, { width: 102 }]}>最近结果</Text>
+            <Text style={[ui.styles.small, { width: 104 }]}>开始日期</Text>
+            <Text style={[ui.styles.small, { width: 64, textAlign: "right" }]}>运行</Text>
+          </View>}
+          {flows.map((flow) => <FlowLine key={flow.name + ":" + (flow.file ?? "")} flow={flow} mobile={mobile}
+            statsAvailable={!data?.runStatsIssue} onOpen={onOpen} />)}
+        </View>
       ) : null}
-    </View>
+    </ScrollView>
   );
 }
 
-function Row({ flow, now, last, onOpen }: { flow: FlowRow; now: number; last: boolean; onOpen(name: string): void }) {
+function FlowLine({ flow, mobile, statsAvailable, onOpen }: {
+  flow: FlowRow; mobile: boolean; statsAvailable: boolean; onOpen(name: string): void;
+}) {
   const ui = useUi();
   const c = ui.theme.colors;
   const look = standing(flow);
   const run = flow.latest;
-  const said = flowStanding(look.label, run ? whenOf(run.startedAt, now) : null, flow.runCount);
-  const dot = (
-    <View
-      style={{
-        width: 10,
-        height: 10,
-        borderRadius: 5,
-        marginTop: 5,
-        backgroundColor: flow.latest || isBroken(flow) ? ui.tone(look.tone) : "transparent",
-        borderWidth: flow.latest || isBroken(flow) ? 0 : 1,
-        borderColor: c.border,
-      }}
-    />
-  );
+  const mark = run && !flow.error ? markOf({ status: run.status, gate: run.card?.gate }) : null;
+  const label = flow.error ? look.label : !statsAvailable ? "统计未知" : run ? stateWord({ status: run.status, gate: run.card?.gate }) : look.label;
+  const desc = [flow.error ?? flow.description, flow.origin === "seen" ? "只见于历史" : null,
+    flow.problems.length ? "源码有问题" : null].filter(Boolean).join(" · ");
+  const time = startMinute(run?.startedAt ?? null);
+  const count = statsAvailable ? flow.runCount : "—";
+  const status = <View style={{ width: mobile ? undefined : 102, flexDirection: "row", alignItems: "center", gap: 6 }}>
+    {mark || flow.error || flow.problems.length > 0 ? <Icon name={mark?.icon ?? "TriangleAlert"} size={15} color={ui.tone(mark?.tone ?? look.tone)} /> : null}
+    <Text style={ui.styles.small} numberOfLines={1}>{label}</Text>
+  </View>;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`查看流程 ${flow.name}，${look.label}`}
-      onPress={() => onOpen(flow.name)}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "flex-start",
-        gap: 10,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        borderBottomWidth: last ? 0 : 1,
-        borderBottomColor: c.border,
-        backgroundColor: pressed ? c.surface2 : "transparent",
-      })}
-    >
-      {dot}
-      <View style={{ flex: 1, minWidth: 0, flexDirection: ui.compact ? "column" : "row", alignItems: ui.compact ? "stretch" : "baseline", gap: ui.compact ? 2 : 12 }}>
-        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8, flexShrink: 1 }}>
-          <Text style={[ui.styles.strong, { flexShrink: 0 }]} numberOfLines={1}>
-            {flow.name}
-          </Text>
-          {flow.problems.length > 0 && !isBroken(flow) ? <Badge tone="warning" icon="TriangleAlert" label="源码有问题" /> : null}
-        </View>
-        <Text
-          style={{ flex: ui.compact ? undefined : 1, color: look.tone === "neutral" || look.tone === "success" ? c.foregroundMuted : ui.tone(look.tone), fontSize: 13 }}
-          numberOfLines={1}
-        >
-          {isBroken(flow) ? `读不了：${flow.error}` : said}
-        </Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={"查看流程 " + flow.name} onPress={() => onOpen(flow.name)}
+      style={({ pressed }) => ({ minHeight: mobile ? 68 : 58, borderTopWidth: 1, borderTopColor: c.border, paddingHorizontal: mobile ? 2 : 16,
+        backgroundColor: pressed ? c.surface2 : c.surface0, justifyContent: "center", gap: 4 })}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+        <Text style={[ui.styles.strong, { width: mobile ? undefined : 166, flex: mobile ? 1 : undefined }]} numberOfLines={1}>{flow.name}</Text>
+        {mobile ? status : (
+          <>
+            <Text style={[ui.styles.muted, { flex: 1, minWidth: 0 }]} numberOfLines={1}>{desc || "—"}</Text>
+            {status}
+            <Text style={[ui.styles.small, { width: 104 }]}>{time}</Text>
+            <Text style={[ui.styles.small, { width: 64, textAlign: "right" }]}>{count}</Text>
+          </>
+        )}
       </View>
+      {mobile ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Text numberOfLines={1} style={[ui.styles.small, { flex: 1 }]}>{desc || time}</Text>
+        <Text style={ui.styles.small}>{run ? time + " · " : ""}{count} 次</Text>
+      </View> : null}
     </Pressable>
   );
 }

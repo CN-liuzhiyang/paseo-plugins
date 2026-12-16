@@ -2,9 +2,9 @@ import type { PluginWorkspacePanelProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/react-native";
 import { useState, useSyncExternalStore } from "react";
 import { Pressable, Text, View } from "react-native";
-import { barAffair, barGroups, barRows, clip, groupOf, markOf, nameOf, nameParts, rowSentence, type BarGroup, type BarRun } from "../shared/bar";
+import { barAffair, barGroups, barRows, cardButton, clip, groupOf, markOf, nameOf, nameParts, rowSentence, type BarGroup, type BarRun } from "../shared/bar";
 import { cardOf, STOP_REASON } from "../shared/card";
-import { formatBrief, formatCost } from "../shared/format";
+import { formatBrief } from "../shared/format";
 import { runStatus } from "../shared/run";
 import { compactStages, stageRows, type StageRow, type Talk } from "../shared/stages";
 import { stewardRow } from "../shared/wake";
@@ -69,15 +69,15 @@ function Row({ item, now, onOpen, onDetail, openConversation }: {
             {parts.flow}
             {parts.label ? <Text style={{ color: ui.theme.colors.foregroundMuted, fontWeight: "400" }}>{` ${parts.label}`}</Text> : null}
           </Text>
-          <Text style={[ui.styles.small, item.group === "waiting" ? { color: ui.tone("warning") } : null]} numberOfLines={2}>
+          <Text style={[ui.styles.small, item.group === "waiting" ? { color: ui.tone("warning") } : null]} numberOfLines={1}>
             {rowSentence(card, now)}
           </Text>
         </View>
       </Pressable>
       {card.gate ? (!card.remote && card.gate.carrierAgentId ? (
-        <ApprovalButton small runId={card.runId} callId={card.gate.callId} openConversation={openConversation} />
-      ) : null)
-        : <Button small label="看详情" onPress={onDetail} />}
+        <ApprovalButton small runId={card.runId} callId={card.gate.callId} openConversation={openConversation} onUnavailable={onDetail} />
+      ) : <Button small label="看审批出处" onPress={onDetail} />)
+        : <Button small label={ui.compact ? "看详情" : cardButton(card)?.label === "看原因" ? "看原因" : "看详情"} onPress={onDetail} />}
     </View>
   );
 }
@@ -162,7 +162,7 @@ function Opened({ runId, workspaceId, actions, onBack }: { runId: string; worksp
   const started = card.startedAt === null ? NaN : Date.parse(card.startedAt);
   const lastAt = Date.parse(card.endedAt ?? card.lastEventAt ?? "");
   const took = card.durationMs ?? (Number.isFinite(started) ? (card.status === "running" || card.status === "starting" ? now : lastAt) - started : null);
-  const meta = [took === null || !Number.isFinite(took) ? null : formatBrief(took), card.costUsd === null && !card.costUnknown ? null : formatCost(card.costUsd, { estimated: card.costEstimated, unknown: card.costUnknown })].filter(Boolean).join(" · ");
+  const meta = took === null || !Number.isFinite(took) ? null : formatBrief(took);
   const stopped = group === "stopped" || group === "failed";
   const steward = stewardRow(run.wake);
   const openAgent = card.remote ? undefined : ui.navigation?.openAgent;
@@ -266,7 +266,7 @@ function Panel({ workspaceId, focus, actions }: { workspaceId: string; focus: Fo
                       <Row key={item.run.runId} item={item} now={now} onOpen={() => focus.open(workspaceId, item.run.runId, null)}
                         openConversation={ui.compact ? actions.openApprovalConversation : undefined}
                         onDetail={() => actions.openFull(workspaceId, item.run.runId,
-                          item.group === "stopped" || item.group === "failed" ? STOP_REASON : null, ui.compact)} />
+                          item.card.gate?.callId ?? (item.group === "stopped" || item.group === "failed" ? STOP_REASON : null), ui.compact)} />
                     ))}
               </View>
             ))}

@@ -5,7 +5,7 @@
 
 import { STOP_REASON, type RunCard } from "./card";
 import { fixingText } from "./fixes";
-import { formatBrief, formatCost } from "./format";
+import { formatBrief, RUN_STATUS_LABEL } from "./format";
 import type { Tone } from "./graph";
 import type { RunSummary } from "./rpc";
 
@@ -68,17 +68,13 @@ function sinceNow(iso: string | null, now: number): string | null {
   return Number.isFinite(at) ? formatBrief(now - at) : null;
 }
 
-function cost(card: RunCard): string | null {
-  return card.costUsd === null && !card.costUnknown ? null : formatCost(card.costUsd, { estimated: card.costEstimated, unknown: card.costUnknown });
-}
-
 /** Why a run that is not running is not done, in its own words. */
 function trouble(card: RunCard): string {
   if (card.status === "lost") {
-    if (!card.lost?.procGone) return "出错了：很久没有新事件，不知道还在不在跑";
-    return `出错了：${card.lost.agents ? "进程没了，agent 可能还在花钱" : "进程没了"}`;
+    if (!card.lost?.procGone) return "失联：很久没有新事件";
+    return `失联：${card.lost.agents ? "进程没了，agent 可能还在运行" : "进程没了"}`;
   }
-  return card.status === "stopped" ? card.title : `出错了：${card.title}`;
+  return `${stateWord(card)}：${card.title}`;
 }
 
 /** Joins a left part that may be cut and a right part that may not, inside `max`. */
@@ -102,7 +98,7 @@ export function cardSentence(card: RunCard, now: number): string {
     case "running":
       return runningSentence(card, now, CARD_SENTENCE_MAX);
     case "done":
-      return join(card.title === "完成" ? "完成" : `完成：${card.title}`, cost(card), CARD_SENTENCE_MAX);
+      return card.title === "完成" || card.title === "完成了" ? "完成" : clip(`完成：${card.title}`, CARD_SENTENCE_MAX);
     case "stopped":
       return clip(`停了：${card.title}`, CARD_SENTENCE_MAX);
     case "failed":
@@ -113,7 +109,7 @@ export function cardSentence(card: RunCard, now: number): string {
 export const rowSentence = cardSentence;
 
 /** The icon and color in front of a line. */
-export function markOf(card: RunCard): { icon: string; tone: Tone } {
+export function markOf(card: { status: RunSummary["status"]; gate?: RunCard["gate"] }): { icon: string; tone: Tone } {
   if (card.gate) return { icon: "ShieldCheck", tone: "warning" };
   switch (card.status) {
     case "done":
@@ -122,16 +118,21 @@ export function markOf(card: RunCard): { icon: string; tone: Tone } {
       return { icon: "CircleStop", tone: "warning" };
     case "failed":
     case "timeout":
-    case "lost":
+    case "unreadable":
       return { icon: "CircleX", tone: "danger" };
+    case "lost":
+      return { icon: "TriangleAlert", tone: "warning" };
     default:
       return { icon: "Loader", tone: "accent" };
   }
 }
 
 /** The one word for where a run is, for the head of an opened run: what the group says, but an error is an error. */
-export function stateWord(card: RunCard): string {
-  return BAR_TITLE[groupOf(card)];
+export function stateWord(card: { status: RunSummary["status"]; gate?: RunCard["gate"] }): string {
+  if (card.gate) return BAR_TITLE.waiting;
+  if (card.status === "running" || card.status === "starting") return BAR_TITLE.running;
+  if (card.status === "failed") return BAR_TITLE.failed;
+  return RUN_STATUS_LABEL[card.status];
 }
 
 /**

@@ -22,7 +22,7 @@ test("fallback keeps revision labels and safely shortens a release link", () => 
 });
 
 test("history excludes gaps, merges overlap, and gives the scope of known prices", () => {
-  const base = { runId: "earlier", status: "failed", reason: "blocked", estimated: false, partial: false };
+  const base = { runId: "earlier", status: "failed" as const, reason: "blocked", estimated: false, partial: false };
   const summary = historyTotals([
     { ...base, startedAt: time(0), endedAt: time(100), usd: 1 },
     { ...base, startedAt: time(50), endedAt: time(120), usd: null },

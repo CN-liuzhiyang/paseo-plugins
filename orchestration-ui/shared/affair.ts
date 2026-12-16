@@ -58,12 +58,12 @@ const UNSAFE_IN_URL = new RegExp(`[${BACKSLASH}p{Cc}${BACKSLASH}p{Zs}${BACKSLASH
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 
-function cleanLabel(raw: unknown): string | null {
+export function cleanLabel(raw: unknown, limit = LABEL_LIMIT): string | null {
   if (typeof raw !== "string") return null;
   const text = raw.replace(UNSAFE, " ").replace(/ {2,}/g, " ").trim();
   if (text === "") return null;
   const chars = [...text];
-  return chars.length > LABEL_LIMIT ? `${chars.slice(0, LABEL_LIMIT - 1).join("")}…` : text;
+  return chars.length > limit ? `${chars.slice(0, limit - 1).join("")}…` : text;
 }
 
 export function webUrl(raw: unknown): string | null {

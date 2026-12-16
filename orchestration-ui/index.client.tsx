@@ -7,7 +7,7 @@ import { createFocusStore } from "./client/focus";
 import { makeRunCard } from "./client/run-card";
 import { makeRunsPanel } from "./client/run-panel";
 import { OrchestrationSettings } from "./client/settings-screen";
-import { RunsSurface, SCREEN_ID, type SurfaceActions } from "./client/surface";
+import { createFlowHomeState, RunsSurface, SCREEN_ID, type FlowHomeState, type SurfaceActions } from "./client/surface";
 import { ToWorkspace } from "./client/to-workspace";
 
 const PANEL_ID = "runs";
@@ -17,6 +17,7 @@ export default function contribute(client: PluginClientContext) {
   const focus = createFocusStore();
   // Which run the bar of each workspace has open; apart from the tab's, which also remembers a node.
   const barFocus = createFocusStore();
+  const homes = new Map<string, FlowHomeState>();
   // Timeline renderers have no host navigation prop. The registered screen has
   // it, and consumes only a destination just verified from a card click.
   let approvalSequence = 0;
@@ -57,7 +58,12 @@ export default function contribute(client: PluginClientContext) {
     if (workspaceId && runId && !stayed) {
       return <ToWorkspace props={props} workspaceId={workspaceId} runId={runId} node={props.params.node ?? null} open={openInWorkspace} stay={() => setStayed(true)} />;
     }
-    return <RunsSurface {...props} actions={actions} />;
+    let home = homes.get(props.host.id);
+    if (!home) {
+      home = createFlowHomeState();
+      homes.set(props.host.id, home);
+    }
+    return <RunsSurface {...props} actions={actions} home={home} />;
   };
   const cleanups = [
     client.addScreen({ id: SCREEN_ID, title: "流程", Component: Screen }),
@@ -127,9 +133,8 @@ export default function contribute(client: PluginClientContext) {
       kind: CARD_KIND,
       version: CARD_VERSION,
       schema: runCardSchema,
-      // Beside the conversation when it is wide, else the workspace's tab; the sidebar screen when the client does not know the workspace.
-      Component: makeRunCard(({ runId, workspaceId, select, aside }) => {
-        if (workspaceId) {
+      Component: makeRunCard(({ runId, workspaceId, select, aside, compact }) => {
+        if (workspaceId && !compact) {
           if (aside) {
             try {
               openBeside(workspaceId, runId);

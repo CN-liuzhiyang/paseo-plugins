@@ -1,10 +1,10 @@
 import { Icon, ScrollView } from "@getpaseo/plugin/client/react-native";
 import { Pressable, Text, View } from "react-native";
+import { stateWord } from "../shared/bar";
 import { standing, startCommand } from "../shared/flows";
 import type { FlowInput, FlowRow } from "../shared/rpc";
-import { useFlowList, useNow, useRunList } from "./data";
-import { Row } from "./run-list";
-import { Badge, Banner, Block, CopyButton, Fact, Section, useUi } from "./ui";
+import { useFlowList } from "./data";
+import { Badge, Banner, Block, Button, CopyButton, Fact, Section, useUi } from "./ui";
 
 // One flow: what it is, what it takes, how to run it, and its runs. The page is read-only, like the rest of the
 // plugin: it says how to start a flow, it does not start one.
@@ -18,17 +18,13 @@ const KIND_LABEL: Record<FlowInput["kind"], string> = {
   group: "一组（只能走 --input）",
 };
 
-export function FlowDetail({ name, onBack, onOpenRun }: { name: string; onBack(): void; onOpenRun(runId: string): void }) {
+export function FlowDetail({ name, onBack, onRuns }: { name: string; onBack(): void; onRuns(): void }) {
   const ui = useUi();
   const flows = useFlowList();
-  const runs = useRunList();
-  const mine = runs.data?.runs.filter((run) => run.flowName === name) ?? [];
-  const live = mine.some((run) => run.status === "running" || run.status === "starting");
-  const now = useNow(live);
   const flow = flows.data?.flows.find((f) => f.name === name) ?? null;
 
   return (
-    <ScrollView style={ui.styles.screen} contentContainerStyle={ui.styles.content}>
+    <ScrollView style={ui.styles.screen} contentContainerStyle={[ui.styles.content, { width: "100%", maxWidth: 1090, alignSelf: "center" }]}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="返回流程"
@@ -47,25 +43,7 @@ export function FlowDetail({ name, onBack, onOpenRun }: { name: string; onBack()
       ) : (
         <Body flow={flow} orchPath={flows.data.orchPath} />
       )}
-      <Section title={`运行记录 · ${mine.length}`}>
-        {mine.length === 0 ? (
-          <Text style={ui.styles.muted}>{runs.data ? "最近的运行记录里没有它。" : "正在读取……"}</Text>
-        ) : (
-          <View
-            style={{
-              borderWidth: 1,
-              borderColor: ui.theme.colors.border,
-              borderRadius: 12,
-              overflow: "hidden",
-              backgroundColor: ui.theme.colors.surface1,
-            }}
-          >
-            {mine.map((run, index) => (
-              <Row key={run.runId} run={run} now={now} last={index === mine.length - 1} onOpen={onOpenRun} />
-            ))}
-          </View>
-        )}
-      </Section>
+      <Button icon="List" label="查看运行记录" onPress={onRuns} />
     </ScrollView>
   );
 }
@@ -79,7 +57,7 @@ function Body({ flow, orchPath }: { flow: FlowRow; orchPath: string | null }) {
       <View style={{ gap: 6 }}>
         <View style={ui.styles.row}>
           <Text style={ui.styles.title}>{flow.name}</Text>
-          <Badge tone={look.tone} label={look.label} />
+          <Badge tone={look.tone} label={flow.latest && !flow.error ? stateWord({ status: flow.latest.status, gate: flow.latest.card?.gate }) : look.label} />
         </View>
         {flow.description ? <Text style={ui.styles.text}>{flow.description}</Text> : null}
       </View>
@@ -101,7 +79,7 @@ function Body({ flow, orchPath }: { flow: FlowRow; orchPath: string | null }) {
       ) : null}
       {flow.origin === "seen" ? (
         <Text style={ui.styles.muted}>
-          这个流程只在运行记录里见过，运行时的流程列表里没有它：它是从列表之外的文件跑的，或者之后被改名、删掉了。下面只有它跑出来的记录。
+          只在运行记录里见过。它可能从目录之外运行过，或已经改名、删除。
         </Text>
       ) : null}
       {flow.phases.length > 0 ? (
@@ -139,7 +117,6 @@ function Body({ flow, orchPath }: { flow: FlowRow; orchPath: string | null }) {
           </Section>
           <Section title="怎么跑" trailing={<CopyButton text={command} />}>
             <Block text={command} />
-            <Text style={ui.styles.small}>这个页面只读，不能从这里启动。在终端里跑，或者让一个 agent 跑；跑起来就会出现在下面的运行记录里。</Text>
           </Section>
         </>
       ) : null}

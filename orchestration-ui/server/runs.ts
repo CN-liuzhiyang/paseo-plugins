@@ -2,9 +2,10 @@ import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { listRunsRpc, readRunRpc, RunAttempt, RunSummary } from "../shared/rpc";
+import { cleanLabel } from "../shared/affair";
 import { cardOf } from "../shared/card";
 import { activity } from "../shared/format";
-import { hero, inputLabel, phaseStrip } from "../shared/graph";
+import { hero, inputLabel, inputTitle, phaseStrip } from "../shared/graph";
 import {
   applyEvent,
   runCost,
@@ -37,11 +38,25 @@ const FINISHED_FOLD_LIMIT = 8 << 20;
 interface Finished {
   size: number;
   mtimeMs: number;
-  summary: RunSummary;
+  summary: IndexedRun;
 }
+
+export interface IndexedRun extends RunSummary {
+  affairKey?: string | null;
+  inputIds?: string[];
+  inputTitle?: string | null;
+  summary?: string | null;
+}
+
+export type RunScan = Omit<ListOutput, "logDir" | "staleMs" | "runs"> & {
+  runs: IndexedRun[];
+  files: Array<{ runId: string; size: number; mtimeMs: number }>;
+};
 
 interface Unfinished {
   offset: number;
+  size: number;
+  mtimeMs: number;
   run: RunState;
 }
 
@@ -63,6 +78,20 @@ function describe(error: unknown): string {
   return code ? `${code}：${(error as Error).message}` : String(error);
 }
 
+function inputIds(input: unknown): string[] {
+  const scalars = input && typeof input === "object" && !Array.isArray(input) ? Object.values(input) : [input];
+  const ids = new Set<string>();
+  for (const value of scalars) {
+    if (typeof value !== "string" && typeof value !== "number") continue;
+    const text = String(value).trim();
+    if (text.length > 512) continue;
+    const tail = text.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) ?? "";
+    for (const part of tail.matchAll(/(?<![\p{L}\p{N}])#?(\d{1,32})(?![\p{L}\p{N}])/gu)) ids.add(part[1]!);
+    if (ids.size >= 32) break;
+  }
+  return [...ids].slice(0, 32);
+}
+
 export function summarize(
   runId: string,
   run: RunState,
@@ -71,7 +100,7 @@ export function summarize(
   staleMs: number,
   proc: ProcessCheck | null = null,
   { whole = true }: { whole?: boolean } = {},
-): RunSummary {
+): IndexedRun {
   const status = runStatus(run, now, staleMs, proc);
   const top = run.start ? hero(run, status, now, { proc, staleMs }) : null;
   const end = run.end;
@@ -100,6 +129,7 @@ export function summarize(
     caller: run.start?.caller ?? null,
     host: run.start?.host ?? null,
     affairLabel: run.start?.affair?.label ?? null,
+    affairKey: run.start?.affairKey ?? null,
     affairLink: run.start?.affair?.link ?? null,
     workspaceIds: run.workspaces.map((workspace) => workspace.workspaceId),
     resumeOf: run.start?.resumeOf ?? null,
@@ -111,8 +141,11 @@ export function summarize(
     process: run.end ? null : proc,
     sizeBytes: size,
     inputLabel: inputLabel(run.start),
+    inputIds: inputIds(run.start?.input),
+    inputTitle: cleanLabel(inputTitle(run.start?.input), 512),
+    summary: end?.summary ?? null,
     hero: top ? { tone: top.tone, title: top.title } : null,
-    needsYou: top?.needsYou ?? false,
+    needsYou: end?.stop?.kind === "unknown" || (top?.needsYou ?? false),
     strip: whole && run.start ? phaseStrip(run, status) : null,
   };
 }
@@ -163,46 +196,60 @@ async function processOf(file: string, probe: Probe, now: number): Promise<Proce
 
 export function createRunIndex({ now = Date.now, probe = localProbe }: RunIndexOptions = {}) {
   const finished = new Map<string, Finished>();
+  const lightFinished = new Map<string, Finished>();
   const unfinished = new Map<string, Unfinished>();
+  const folding = new Map<string, Promise<RunState>>();
 
   /** head + tail. Null when the tail holds no run.end, i.e. the run has not finished. */
-  async function fromEnds(file: string, runId: string, size: number): Promise<RunSummary | null> {
+  async function fromEnds(file: string, runId: string, size: number, mtimeMs: number, light: boolean): Promise<IndexedRun | null> {
     const head = await readHeadLine(file);
     if (head === null) return null;
     const start = parseLine({ offset: 0, text: head });
     if (!start.ok) return unreadable(runId, size, `第一行不是 JSON：${start.error}`);
     const kind = (start.value as { kind?: unknown } | null)?.kind;
     if (kind !== "run.start") return unreadable(runId, size, `第一行不是 run.start（是 ${JSON.stringify(kind)}）`);
-    const tail = await readTailLines(file);
+    const tail = await readTailLines(file, light ? 8 << 10 : undefined);
     let end: unknown = null;
     for (const line of tail) {
       const parsed = parseLine(line);
       if (parsed.ok && (parsed.value as { kind?: unknown } | null)?.kind === "run.end") end = parsed.value;
     }
     if (end === null) return null;
-    if (size > FINISHED_FOLD_LIMIT) return summarize(runId, foldEvents([start.value, end]), size, now(), 0, null, { whole: false });
-    return summarize(runId, await fold(file, size), size, now(), 0);
+    if (light || size > FINISHED_FOLD_LIMIT) return summarize(runId, foldEvents([start.value, end]), size, now(), 0, null, { whole: false });
+    return summarize(runId, await fold(file, size, mtimeMs), size, now(), 0);
   }
 
-  async function fold(file: string, size: number): Promise<RunState> {
-    let entry = unfinished.get(file);
-    if (!entry || entry.offset > size) entry = { offset: 0, run: createRun() };
-    while (entry.offset < size) {
-      const chunk = await readFrom(file, entry.offset, 4 << 20);
-      for (const line of chunk.lines) {
-        const parsed = parseLine(line);
-        if (parsed.ok) applyEvent(entry.run, parsed.value);
-        else entry.run.problems.push(`字节 ${line.offset} 处的一行不是 JSON`);
+  async function fold(file: string, size: number, mtimeMs: number): Promise<RunState> {
+    const next = (folding.get(file) ?? Promise.resolve()).catch(() => {}).then(async () => {
+      let entry = unfinished.get(file);
+      if (!entry || entry.size > size || (entry.size === size && entry.mtimeMs !== mtimeMs)) {
+        entry = { offset: 0, size, mtimeMs, run: createRun() };
       }
-      entry.offset = chunk.nextOffset;
-      if (!chunk.more) break;
+      while (entry.offset < size) {
+        const chunk = await readFrom(file, entry.offset, 4 << 20);
+        if (chunk.reset) entry.run = createRun();
+        for (const line of chunk.lines) {
+          const parsed = parseLine(line);
+          if (parsed.ok) applyEvent(entry.run, parsed.value);
+          else entry.run.problems.push(`字节 ${line.offset} 处的一行不是 JSON`);
+        }
+        entry.offset = chunk.nextOffset;
+        if (!chunk.more) break;
+      }
+      unfinished.set(file, { ...entry, size, mtimeMs });
+      return entry.run;
+    });
+    folding.set(file, next);
+    try {
+      return await next;
+    } finally {
+      if (folding.get(file) === next) folding.delete(file);
     }
-    unfinished.set(file, entry);
-    return entry.run;
   }
 
-  async function summaryOf(file: string, runId: string, size: number, mtimeMs: number, staleMs: number): Promise<RunSummary> {
-    const cached = finished.get(file);
+  async function summaryOf(file: string, runId: string, size: number, mtimeMs: number, staleMs: number, light = false): Promise<IndexedRun> {
+    const cache = light ? lightFinished : finished;
+    const cached = (light ? finished.get(file) : undefined) ?? cache.get(file);
     if (cached && cached.size === size && cached.mtimeMs === mtimeMs) return cached.summary;
     if (size === 0) {
       const quiet = now() - mtimeMs > staleMs;
@@ -213,9 +260,9 @@ export function createRunIndex({ now = Date.now, probe = localProbe }: RunIndexO
         activity: quiet ? "文件是空的，一直没有写入第一条事件" : "文件已创建，第一条事件还没写完",
       };
     }
-    const ended = await fromEnds(file, runId, size);
+    const ended = await fromEnds(file, runId, size, mtimeMs, light);
     if (ended) {
-      finished.set(file, { size, mtimeMs, summary: ended });
+      cache.set(file, { size, mtimeMs, summary: ended });
       unfinished.delete(file);
       return ended;
     }
@@ -232,21 +279,21 @@ export function createRunIndex({ now = Date.now, probe = localProbe }: RunIndexO
       const run = foldEvents(events);
       return summarize(runId, run, size, now(), staleMs, proc, { whole: false });
     }
-    const run = await fold(file, size);
+    const run = await fold(file, size, mtimeMs);
     if (!run.start && run.eventCount > 0) return unreadable(runId, size, "第一条事件不是 run.start");
     return summarize(runId, run, size, now(), staleMs, run.end ? null : proc);
   }
 
-  async function list(runsDir: string, limit: number, staleMs: number): Promise<Omit<ListOutput, "logDir" | "staleMs">> {
+  async function scan(runsDir: string, limit: number, staleMs: number, light: boolean): Promise<RunScan> {
     let names: string[];
     try {
       names = (await readdir(runsDir)).filter((name) => name.endsWith(SUFFIX));
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOENT") {
-        return { state: "missing", detail: `目录不存在：${runsDir}`, runs: [], total: 0 };
+        return { state: "missing", detail: `目录不存在：${runsDir}`, runs: [], files: [], total: 0 };
       }
-      return { state: "unreadable", detail: `读不了目录 ${runsDir}（${describe(error)}）`, runs: [], total: 0 };
+      return { state: "unreadable", detail: `读不了目录 ${runsDir}（${describe(error)}）`, runs: [], files: [], total: 0 };
     }
     const files = (
       await Promise.all(
@@ -254,35 +301,42 @@ export function createRunIndex({ now = Date.now, probe = localProbe }: RunIndexO
           const file = path.join(runsDir, name);
           try {
             const info = await stat(file);
-            return info.isFile() ? [{ name, file, size: info.size, mtimeMs: info.mtimeMs }] : [];
-          } catch {
-            return []; // Removed between readdir and stat.
+            return info.isFile() ? [{ name, file, size: info.size, mtimeMs: info.mtimeMs, problem: null }] : [];
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+            return [{ name, file, size: 0, mtimeMs: 0, problem: describe(error) }];
           }
         }),
       )
     ).flat();
     files.sort((a, b) => b.mtimeMs - a.mtimeMs);
     const shown = files.slice(0, limit);
-    const runs = await Promise.all(
-      shown.map(async ({ name, file, size, mtimeMs }) => {
+    const runs: IndexedRun[] = [];
+    for (let offset = 0; offset < shown.length; offset += 24) {
+      const batch = await Promise.all(shown.slice(offset, offset + 24).map(async ({ name, file, size, mtimeMs, problem }) => {
         const runId = name.slice(0, -SUFFIX.length);
+        if (problem) return unreadable(runId, size, problem);
         try {
-          return await summaryOf(file, runId, size, mtimeMs, staleMs);
+          return await summaryOf(file, runId, size, mtimeMs, staleMs, light);
         } catch (error) {
           return unreadable(runId, size, `读不了：${describe(error)}`);
         }
-      }),
-    );
-    // Forget files that are gone or no longer shown.
-    const kept = new Set(shown.map(({ file }) => file));
-    for (const key of [...finished.keys()]) if (!kept.has(key)) finished.delete(key);
-    for (const key of [...unfinished.keys()]) if (!kept.has(key)) unfinished.delete(key);
+      }));
+      runs.push(...batch);
+    }
+    // Keep the full-list and directory caches independent. A bar poll must not evict the rest of the directory.
+    const kept = new Set((light ? files : shown).map(({ file }) => file));
+    for (const key of (light ? lightFinished : finished).keys()) if (!kept.has(key)) (light ? lightFinished : finished).delete(key);
+    if (light) for (const key of unfinished.keys()) if (!kept.has(key)) unfinished.delete(key);
     // Newest start first; a run whose start is unknown sorts by when its file last changed.
     const startOf = (summary: RunSummary, index: number) =>
       Date.parse(summary.startedAt ?? "") || shown[index]!.mtimeMs;
     const order = runs.map((summary, index) => ({ summary, key: startOf(summary, index) }));
-    order.sort((a, b) => b.key - a.key);
-    return { state: "ok", detail: "", runs: order.map(({ summary }) => summary), total: files.length };
+    order.sort((a, b) => b.key - a.key || a.summary.runId.localeCompare(b.summary.runId));
+    return {
+      state: "ok", detail: "", runs: order.map(({ summary }) => summary), total: files.length,
+      files: shown.map(({ name, size, mtimeMs }) => ({ runId: name.slice(0, -SUFFIX.length), size, mtimeMs })),
+    };
   }
 
   async function history(runsDir: string, runId: string, staleMs: number) {
@@ -318,7 +372,14 @@ export function createRunIndex({ now = Date.now, probe = localProbe }: RunIndexO
     return { prior: prior.reverse(), complete: next === null };
   }
 
-  return { list, history };
+  return {
+    async list(runsDir: string, limit: number, staleMs: number) {
+      const { files: _files, ...result } = await scan(runsDir, limit, staleMs, false);
+      return result;
+    },
+    all: (runsDir: string, staleMs: number) => scan(runsDir, Infinity, staleMs, true),
+    history,
+  };
 }
 
 /** One increment of one run's events, from a byte offset; with `check`, also whether its process lives. */

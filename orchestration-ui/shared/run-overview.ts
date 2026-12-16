@@ -142,12 +142,12 @@ export function resultText(original: string, heading: string) {
 /** Original outcome text stays available when the flow has no richer summary. */
 export function fallbackResult(run: RunState, top: Hero | null, status: RunStatus) {
   const reason = run.end?.stop?.reason || run.end?.error?.message || null;
-  const original = run.end?.summary || reason || top?.title || "未知";
-  const heading = status === "done" ? "完成" : status === "stopped" ? "停了"
-    : status === "running" || status === "starting" ? "在跑" : "出错了";
+  const original = reason || run.end?.summary || (!run.end ? top?.title : null) || "没有摘要";
+  const result = resultText(original, "");
+  const extra = reason ? run.end?.summary : top?.subtitle;
   return {
-    ...resultText(original, heading),
-    detail: reason && reason !== original ? reason : top?.subtitle,
+    ...result,
+    detail: extra && extra !== original && !original.includes(extra) ? extra : null,
     resume: run.end ? run.end.resume : status === "lost" ? run.resume : null,
   };
 }
