@@ -261,7 +261,7 @@ export function RunHistory({ history, runId, run, status, now, onOpenRun }: {
   return (
     <View style={[ui.styles.card, { paddingVertical: 3, gap: 0 }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded: open }}
-        onPress={() => setOpen(!open)} style={[ui.styles.row, { minHeight: 46, gap: 8 }]}>
+        onPress={() => setOpen(!open)} style={[ui.styles.row, { minHeight: 46, alignContent: "center", gap: 8 }]}>
         <Icon name={open ? "ChevronDown" : "ChevronRight"} size={15} color={ui.theme.colors.foregroundMuted} />
         <Text style={ui.styles.strong}>{label}</Text>
         {history.prior.slice(-5).map((attempt) => {

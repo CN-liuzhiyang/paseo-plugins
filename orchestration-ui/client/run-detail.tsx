@@ -119,7 +119,7 @@ export function RunDetail({
       <View style={{ flex: 1, flexDirection: "row", minWidth: 0 }}>
         <ScrollView ref={scroll} style={[ui.styles.screen, { minWidth: 0 }]} contentContainerStyle={{ paddingBottom: 28 }}>
           <View style={{ width: "100%", maxWidth: compact ? 680 : 1112, alignSelf: "center", paddingHorizontal: compact ? 16 : 36, gap: compact ? 13 : 18 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 8 : 12, flexWrap: "wrap",
+            <View style={{ flexDirection: "row", alignItems: "center", alignContent: "center", gap: compact ? 8 : 12, flexWrap: "wrap",
               minHeight: compact ? 57 : 73, borderBottomWidth: 1, borderColor: c.border }}>
               <Pressable accessibilityRole="button" accessibilityLabel="返回流程" onPress={onBack}
                 style={{ flexDirection: "row", alignItems: "center", gap: 7, minHeight: 44 }}>

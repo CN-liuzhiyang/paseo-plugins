@@ -34,7 +34,7 @@ export function SearchBox({ value, label, onChange, height }: {
   const ui = useUi();
   const c = ui.theme.colors;
   return (
-    <View style={{ flex: 1, minWidth: 0, height, borderRadius: 8, borderWidth: 1, borderColor: c.border,
+    <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0, height, borderRadius: 8, borderWidth: 1, borderColor: c.border,
       backgroundColor: c.surface0, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12 }}>
       <Icon name="Search" size={16} color={c.foregroundMuted} />
       <TextInput accessibilityLabel={label} placeholder={label} placeholderTextColor={c.foregroundMuted}
