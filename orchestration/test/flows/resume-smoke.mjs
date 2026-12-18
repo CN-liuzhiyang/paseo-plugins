@@ -3,7 +3,8 @@
 // carried on -- what part one did is not done again and the card part one's person answered is not put to them again, the card
 // of part two turns up where the first one's did -- and that a stop is carried on once.
 //
-//   node runtime/orch.mjs run flows/resume-smoke.mjs --gate-timeout 30m --affair @affair.json
+//   Include test/flows in flowsDirs for this manual test.
+//   node runtime/orch.mjs run test/flows/resume-smoke.mjs --gate-timeout 30m --affair @affair.json
 //   node runtime/orch.mjs resume <the run id it printed>          # part two, on the same affair
 //   node runtime/orch.mjs resume <the same run id>                # refused: that stop was carried on
 //
@@ -13,7 +14,7 @@
 // expire, it stops again and can be carried on in turn; denied, it stops without offering to be carried on, since the person's
 // answer would only be found again (a new run starts from the beginning).
 
-import { flow, text } from "../runtime/flow.mjs";
+import { flow, text } from "../../runtime/flow.mjs";
 
 const OUTCOME_WORD = { allowed: "批准", denied: "不批", expired: "过期", mismatch: "内容不一致", error: "出错" };
 

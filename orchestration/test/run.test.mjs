@@ -22,8 +22,8 @@ import { parseRunArgs } from "../runtime/orch.mjs";
 import { parseConfig } from "../runtime/config.mjs";
 import { requestApproval, prepareGate, carrierPrompt, wroteHold } from "../runtime/gate.mjs";
 import committee from "../flows/committee.mjs";
-import advisor from "../flows/advisor.mjs";
-import gateSmoke from "../flows/gate-smoke.mjs";
+import advisor from "./flows/advisor.mjs";
+import gateSmoke from "./flows/gate-smoke.mjs";
 import { fakeExecutor, committeeAnswers, carryAs } from "./fake-executor.mjs";
 import { tempDir } from "./temp.mjs";
 
@@ -1190,9 +1190,9 @@ test("gate-smoke: one gate over made-up content, said in one line", async () => 
   assert.equal(approved.summary, "人闸：批准（answeredVia button）");
 });
 
-test("checkFlow on the shipped flows", async () => {
+test("checkFlow on the shipped flow and test fixtures", async () => {
   for (const name of ["committee", "advisor", "gate-smoke"]) {
-    const checked = await checkFlow(path.join(HERE, "..", "flows", `${name}.mjs`), { roster });
+    const checked = await checkFlow(path.join(name === "committee" ? path.dirname(HERE) : HERE, "flows", `${name}.mjs`), { roster });
     assert.equal(checked.ok, true, checked.problems.join("; "));
     assert.equal(checked.flow.name, name);
     assert.deepEqual(checked.warnings, []);

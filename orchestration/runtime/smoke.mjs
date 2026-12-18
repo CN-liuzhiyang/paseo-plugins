@@ -212,7 +212,8 @@ check("fences: the gate's carrier (role gate) can ask a person", !throws(() => f
 
 // --- Flows -------------------------------------------------------------
 
-for (const name of ["committee", "advisor"]) {
+{
+  const name = "committee";
   const checked = await checkFlow(path.join(FLOWS, `${name}.mjs`), { roster });
   check(`flows: ${name} passes check`, checked.ok && checked.warnings.length === 0, [...checked.problems, ...checked.warnings].join("; "));
 }

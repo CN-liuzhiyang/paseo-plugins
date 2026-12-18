@@ -111,9 +111,9 @@ test("orch check warns about it, and still passes", async () => {
   assert.equal(bad.warnings.filter((w) => /once step "commit"/.test(w)).length, 1);
   const good = await checkFlow(write("good", `return $.step("commit", (g) => g.approved, { once: true, before: () => $.gate(${GATE}) });`), { roster });
   assert.deepEqual(good.warnings.filter((w) => /once step/.test(w)), []);
-  // The flows that ship say nothing of the kind.
+  // The example flows say nothing of the kind.
   for (const name of ["resume-smoke", "gate-smoke", "committee", "advisor"]) {
-    const shipped = await checkFlow(path.join(HERE, "..", "flows", `${name}.mjs`), { roster });
+    const shipped = await checkFlow(path.join(name === "committee" ? path.dirname(HERE) : HERE, "flows", `${name}.mjs`), { roster });
     assert.deepEqual(shipped.warnings.filter((w) => /once step/.test(w)), [], name);
   }
 });

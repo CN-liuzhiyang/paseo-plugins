@@ -3,14 +3,14 @@
 // it is how a person checks, in the real app, what a gate card looks like and
 // that each way of answering it is read right.
 //
-//   node runtime/orch.mjs run flows/gate-smoke.mjs --round 1 --task "请点「不批」" --gate-timeout 30m
+//   node runtime/orch.mjs run test/flows/gate-smoke.mjs --round 1 --task "请点「不批」" --gate-timeout 30m
 //
 // The title says what the person is to do with this card: three cards that look
 // the same got the same answer, whatever they were meant to test (2026-10-21).
 //
 // The decision is the run's value; `summarize` says it in one line.
 
-import { flow, text } from "../runtime/flow.mjs";
+import { flow, text } from "../../runtime/flow.mjs";
 
 const CONTENT = [
   "-- 人闸冒烟用的假内容，不会被写到任何地方。",

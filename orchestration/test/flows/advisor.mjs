@@ -6,9 +6,9 @@
 // question itself. What the flow fixes is everything around it: the role,
 // the effects, the shape of the answer, and the record of it.
 //
-//   node runtime/orch.mjs run flows/advisor.mjs --question "<问题>" --role reviewer
+//   node runtime/orch.mjs run test/flows/advisor.mjs --question "<问题>" --role reviewer
 
-import { flow, define, text, choice } from "../runtime/flow.mjs";
+import { flow, define, text, choice } from "../../runtime/flow.mjs";
 
 export const advise = define({
   name: "advise",

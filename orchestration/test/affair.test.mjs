@@ -15,7 +15,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import advisor from "../flows/advisor.mjs";
+import advisor from "./flows/advisor.mjs";
 import { runFlow, RunRefused } from "../runtime/run.mjs";
 import { flow } from "../runtime/flow.mjs";
 import { checkEvents, readEvents, eventsFile } from "../runtime/events.mjs";
@@ -332,7 +332,7 @@ function flowsIn(dir, ...fileNames) {
 
 test("flows: a name is the shipped flow, or one in a flowsDirs directory", async () => {
   const mine = flowsIn(path.join(await tmp("flows"), "mine"), "release-notes", "triage");
-  assert.equal(resolveFlowFile("advisor"), path.join(FLOWS_DIR, "advisor.mjs"));
+  assert.equal(resolveFlowFile("committee"), path.join(FLOWS_DIR, "committee.mjs"));
   assert.equal(resolveFlowFile("triage", [FLOWS_DIR, mine]), path.join(mine, "triage.mjs"));
   assert.equal(resolveFlowFile("release-notes", [FLOWS_DIR, mine]), path.join(mine, "release-notes.mjs"));
   // The same directory named twice is one flow, not two.
@@ -348,7 +348,7 @@ test("flows: not found says where it looked, what is there, and which directory 
       error instanceof FlowLookupError &&
       error.message.includes(mine) &&
       error.message.includes(`not a directory: ${absent}`) &&
-      /Flows there: .*advisor.*triage/.test(error.message) &&
+      /Flows there: .*committee.*triage/.test(error.message) &&
       /flowsDirs/.test(error.message),
   );
 });
@@ -362,17 +362,17 @@ test("flows: the same name in two directories is an error, not an override", asy
     (error) => error instanceof FlowLookupError && error.message.includes(path.join(one, "triage.mjs")) && error.message.includes(path.join(two, "triage.mjs")) && /more than once/.test(error.message),
   );
   assert.equal(resolveFlowFile("only-one", [FLOWS_DIR, one, two]), path.join(one, "only-one.mjs"));
-  assert.throws(() => resolveFlowFile("advisor", [FLOWS_DIR, flowsIn(path.join(base, "three"), "advisor")]), /more than once/);
+  assert.throws(() => resolveFlowFile("committee", [FLOWS_DIR, flowsIn(path.join(base, "three"), "committee")]), /more than once/);
 });
 
 test("flows: only a bare name is looked up; a path is a path as before", () => {
-  assert.equal(isFlowName("advisor"), true);
+  assert.equal(isFlowName("committee"), true);
   assert.equal(isFlowName("hot-fix2"), true);
-  for (const path_ of ["advisor.mjs", "./advisor", "flows/advisor.mjs", "C:\\flows\\advisor.mjs", "..", "Advisor", "", "a b", "../x"]) {
+  for (const path_ of ["committee.mjs", "./committee", "flows/committee.mjs", "C:\\flows\\committee.mjs", "..", "Committee", "", "a b", "../x"]) {
     assert.equal(isFlowName(path_), false, path_);
     assert.equal(resolveTarget(path_), path_);
   }
-  assert.equal(resolveTarget("advisor"), path.join(FLOWS_DIR, "advisor.mjs"));
+  assert.equal(resolveTarget("committee"), path.join(FLOWS_DIR, "committee.mjs"));
   assert.throws(() => resolveFlowFile("../etc/passwd"), FlowLookupError);
 });
 
@@ -400,8 +400,8 @@ test("flows: the command line finds a flow by name through the configured direct
 
   const found = await run(process.execPath, [orch, "check", "ping"], { env });
   assert.equal(JSON.parse(found.stdout).flow.name, "ping");
-  const shipped = await run(process.execPath, [orch, "check", "advisor"], { env });
-  assert.equal(JSON.parse(shipped.stdout).flow.name, "advisor");
+  const shipped = await run(process.execPath, [orch, "check", "committee"], { env });
+  assert.equal(JSON.parse(shipped.stdout).flow.name, "committee");
   await assert.rejects(run(process.execPath, [orch, "check", "nosuch"], { env }), (error) => error.code === 2 && /no flow "nosuch"/.test(error.stderr));
   const byPath = await run(process.execPath, [orch, "check", path.join(dir, "ping.mjs")], { env });
   assert.equal(JSON.parse(byPath.stdout).ok, true);
@@ -449,20 +449,21 @@ test("command line: a caller-given id is claimed before the flow is read, and a 
   assert.equal(missing.code, 2);
   assert.match(await refusedOf("cli-a"), /^FlowLookupError: no flow "nosuch"/);
 
-  const badJson = await failing(["advisor", "--question", "q", "--role", "fast", "--affair", "{label:", "--run-id", "cli-b"]);
+  const fixture = path.join(HERE, "flows", "advisor.mjs");
+  const badJson = await failing([fixture, "--question", "q", "--role", "fast", "--affair", "{label:", "--run-id", "cli-b"]);
   assert.equal(badJson.code, 2);
   assert.match(await refusedOf("cli-b"), /--affair: not valid JSON/);
 
-  const badAffair = await failing(["advisor", "--question", "q", "--role", "fast", "--affair", '{"label":""}', "--run-id=cli-c"]);
+  const badAffair = await failing([fixture, "--question", "q", "--role", "fast", "--affair", '{"label":""}', "--run-id=cli-c"]);
   assert.equal(badAffair.code, 2);
   assert.match(await refusedOf("cli-c"), /--affair does not fit/);
 
-  const noInput = await failing(["advisor", "--run-id", "cli-d"]);
+  const noInput = await failing([fixture, "--run-id", "cli-d"]);
   assert.equal(noInput.code, 2);
   assert.match(await refusedOf("cli-d"), /question/);
 
   // The id is spent, and the second try is told why the first one ended.
-  const again = await failing(["advisor", "--question", "q", "--role", "fast", "--run-id", "cli-a"]);
+  const again = await failing([fixture, "--question", "q", "--role", "fast", "--run-id", "cli-a"]);
   assert.equal(again.code, 2);
   assert.match(again.stderr, /already taken.*it was refused: FlowLookupError/s);
 
@@ -470,7 +471,7 @@ test("command line: a caller-given id is claimed before the flow is read, and a 
   const before = await names(dir);
   assert.equal((await failing(["nosuch"])).code, 2);
   assert.deepEqual(await names(dir), before);
-  assert.equal((await failing(["advisor", "--question", "q"])).code, 2);
+  assert.equal((await failing([fixture, "--question", "q"])).code, 2);
   assert.deepEqual(await names(dir), before);
   assert.ok(before.every((n) => n.endsWith(".claim")) && before.length === 4, before.join(", "));
 });
@@ -480,5 +481,5 @@ test("flows: the same directory written in another letter case is one directory 
   const other = mine.replace(/Mine$/, "mine");
   assert.equal(resolveFlowFile("triage", [mine, other]).toLowerCase(), path.join(mine, "triage.mjs").toLowerCase());
   const shipped = FLOWS_DIR.replace(/flows$/, "FLOWS");
-  assert.equal(resolveFlowFile("advisor", [FLOWS_DIR, shipped]).toLowerCase(), path.join(FLOWS_DIR, "advisor.mjs").toLowerCase());
+  assert.equal(resolveFlowFile("committee", [FLOWS_DIR, shipped]).toLowerCase(), path.join(FLOWS_DIR, "committee.mjs").toLowerCase());
 });

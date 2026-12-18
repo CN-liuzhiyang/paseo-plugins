@@ -12,5 +12,5 @@
     "skipLibCheck": false,
     "types": []
   },
-  "files": ["probe.mjs", "../../flows/committee.mjs", "../../flows/advisor.mjs"]
+  "files": ["probe.mjs", "../../flows/committee.mjs", "../flows/advisor.mjs"]
 }

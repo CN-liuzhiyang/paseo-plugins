@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import advisor from "../flows/advisor.mjs";
+import advisor from "./flows/advisor.mjs";
 import { runFlow } from "../runtime/run.mjs";
 import { claimFile, claimRun, LIVE_WITHIN_MS } from "../runtime/claim.mjs";
 import { eventsFile } from "../runtime/events.mjs";

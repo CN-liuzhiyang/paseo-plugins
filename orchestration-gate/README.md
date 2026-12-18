@@ -68,7 +68,7 @@ paseo provider ls        # 应该能看到 orch-gate，状态 available
 冒烟（不花钱，内容是假的）：
 
 ```bash
-node ../orchestration/runtime/orch.mjs run ../orchestration/flows/gate-smoke.mjs --round 1 --gate-timeout 30m
+node ../orchestration/runtime/orch.mjs run ../orchestration/test/flows/gate-smoke.mjs --round 1 --gate-timeout 30m
 ```
 
 ## 开发

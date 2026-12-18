@@ -19,7 +19,7 @@ test("fenceFor and checkFlow use locally configured fences", async () => {
   assert.throws(() => fenceFor("acme-dev/model", "ask-human"), /acme-dev has no "ask-human" fence.*config\.json/);
   assert.throws(() => fenceFor("constructor/model", "none"), /No fence for provider family "constructor".*"fences" in config\.json/);
 
-  const flow = fileURLToPath(new URL("../flows/advisor.mjs", import.meta.url));
+  const flow = fileURLToPath(new URL("./flows/advisor.mjs", import.meta.url));
   const { ok, warnings } = await checkFlow(flow, {
     roster: { roles: { acme: { provider: "acme-dev/model" }, other: { provider: "other/model" } } },
   });

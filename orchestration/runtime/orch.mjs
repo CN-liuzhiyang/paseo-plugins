@@ -50,7 +50,7 @@
 // a list of text or numbers by repeating the flag. Groups and other lists go
 // through --input. Flags win over --input, key by key.
 //
-// A bare name (`advisor`) is a flow looked up by file name in the shipped flows/
+// A bare name (`committee`) is a flow looked up by file name in the shipped flows/
 // and the `flowsDirs` of config.json (resolve.mjs); anything else is a path.
 //
 // --run-id gives the run its id (the caller's own, so it can find the run's

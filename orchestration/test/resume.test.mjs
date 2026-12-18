@@ -55,7 +55,7 @@ writeFileSync(
   flowSource("rs-hang", `  await $.resumeWith({ flow: "rs-part-two", input: { dir: input.dir }, from: "断了：接着跑第二段", spends: "nothing" });\n  await $.do("wait", () => new Promise(() => setInterval(() => {}, 1000)));`),
 );
 const CONFIG = path.join(BASE, "config.json");
-writeFileSync(CONFIG, JSON.stringify({ flowsDirs: [FLOWS] }));
+writeFileSync(CONFIG, JSON.stringify({ flowsDirs: [FLOWS, path.join(HERE, "flows")] }));
 process.env.ORCH_CONFIG = CONFIG;
 
 let roster;
@@ -560,7 +560,7 @@ test("resume: the carried-on run's gate card goes where the first one's did, and
   const workspaces = [];
   const affair = { label: "冒烟事项", key: "smoke-item" };
   const first = fakeExecutor({ workspaces });
-  const part1 = await go(path.join(ROOT, "flows", "resume-smoke.mjs"), { logDir: dir, runId: "smoke-1", affair, executor: first, input: { gateTimeout: "1s" } });
+  const part1 = await go(path.join(HERE, "flows", "resume-smoke.mjs"), { logDir: dir, runId: "smoke-1", affair, executor: first, input: { gateTimeout: "1s" } });
   assert.equal(part1.outcome, "stopped");
   assert.equal(part1.value.part, 1);
   assert.match(part1.summary, /第 1 段停下/);
@@ -593,7 +593,7 @@ test("resume: the carried-on run's gate card goes where the first one's did, and
 
   // A no is the person's answer: the stop says so and offers nothing to carry on (starting again is a new run).
   const other = await tmp("smoke-denied");
-  await go(path.join(ROOT, "flows", "resume-smoke.mjs"), { logDir: other, runId: "smoke-2", executor: fakeExecutor(), input: { gateTimeout: "1s" } });
+  await go(path.join(HERE, "flows", "resume-smoke.mjs"), { logDir: other, runId: "smoke-2", executor: fakeExecutor(), input: { gateTimeout: "1s" } });
   const refused = await resume(other, "smoke-2", [], { executor: fakeExecutor({ carrier: "deny" }) });
   assert.equal(refused.outcome, "stopped");
   assert.equal(refused.value.decision, "denied");
@@ -635,8 +635,8 @@ test("parseResumeArgs: the flags of a run that are not a flow's input; a value t
   await assert.rejects(parseResumeArgs(["positional"]), /positional/);
 });
 
-test("the shipped resume-smoke: two parts, a card each, said in one line", async () => {
-  const smoke = (await import("../flows/resume-smoke.mjs")).default;
+test("resume-smoke: two parts, a card each, said in one line", async () => {
+  const smoke = (await import("./flows/resume-smoke.mjs")).default;
   assert.equal(smoke.name, "resume-smoke");
   assert.equal(smoke.resume, "auto");
   assert.deepEqual(smoke.grants, ["gate:deny"]);

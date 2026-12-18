@@ -5,7 +5,7 @@
 //   node test/claim-child.mjs <runId> <logDir> [delayMs]
 
 import process from "node:process";
-import advisor from "../flows/advisor.mjs";
+import advisor from "./flows/advisor.mjs";
 import { runFlow, RunRefused } from "../runtime/run.mjs";
 import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
 import { fakeExecutor } from "./fake-executor.mjs";

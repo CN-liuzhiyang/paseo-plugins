@@ -55,7 +55,7 @@ test("catalog: a flow is listed with what a person choosing it needs, and its ru
   assert.deepEqual(mine.inputs[1].choices, ["a", "b"]);
   assert.deepEqual([mine.problems, mine.error], [[], null]);
   // The shipped flows come with it, marked as shipped.
-  assert.equal(entries.find((e) => e.name === "advisor").origin, "shipped");
+  assert.equal(entries.find((e) => e.name === "committee").origin, "shipped");
 });
 
 test("catalog: a file that is not a usable flow is listed with why, not left out", async () => {
@@ -95,7 +95,7 @@ test("catalog: `orch.mjs list` prints it as JSON, and takes no argument", async 
   writeFileSync(config, JSON.stringify({ flowsDirs: [dir] }));
   const { stdout } = await exec(process.execPath, [orch, "list"], { env: { ...process.env, ORCH_CONFIG: config } });
   const names = JSON.parse(stdout).flows.map((f) => f.name);
-  assert.deepEqual(names, ["advisor", "again-smoke", "answer-smoke", "committee", "gate-smoke", "resume-smoke", "triage"]);
+  assert.deepEqual(names, ["committee", "triage"]);
   await assert.rejects(exec(process.execPath, [orch, "list", "extra"], { env: { ...process.env, ORCH_CONFIG: config } }), (error) => error.code === 2);
 });
 

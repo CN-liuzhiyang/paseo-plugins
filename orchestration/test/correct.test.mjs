@@ -374,7 +374,7 @@ test("a run that has ended sends nothing more", async () => {
 });
 
 test("answer-smoke: the first tag cannot pass, so one field goes back to the same agent", async () => {
-  const smoke = (await import("../flows/answer-smoke.mjs")).default;
+  const smoke = (await import("./flows/answer-smoke.mjs")).default;
   const executor = withFirst({ color: "teal", tag: "teal" }, { replies: [{ f1: "TEL-1" }] });
   const result = await run(smoke, executor);
   assert.equal(result.outcome, "done");

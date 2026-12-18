@@ -1,6 +1,6 @@
 // The runner: the one way a flow runs, from the CLI (orch.mjs) or from code.
 //
-//   const result = await runFlow("flows/advisor.mjs", { input: { question, role: "fast" } });
+//   const result = await runFlow("flows/committee.mjs", { input: { question, committee: "cheap", rounds: 3, assessor: "worker" } });
 //
 // It owns everything around the flow's own logic: input checking before any
 // spend, grants, the total timeout, the event stream, per-call cost, caveats,

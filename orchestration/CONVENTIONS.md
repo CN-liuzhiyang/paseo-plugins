@@ -66,7 +66,7 @@ node runtime/orch.mjs run flows/probe.mjs --question "..."  # 跑
 负数）照常能传。`input`、`timeout`、`host`、`cwd`、`help`、`runId`、`affair`、`notify`、`detach`
 是运行器自己的 flag，不能当输入名。
 
-没有默认值是刻意的：advisor 的 `role`、committee 的 `assessor` 都要调用方写出来。代价是命令行长一点，
+没有默认值是刻意的：committee 的 `assessor` 要调用方写出来。代价是命令行长一点，
 换来的是事件里的 `input` 就是这次运行用的全部参数，没有藏在代码里的第二份。
 
 2026-09-24 迁第一个参数多的私有 flow 时重新考虑过，结论仍是**不加默认值**：参数多就把常用的一组写进
@@ -157,7 +157,7 @@ for (let v = 2; ; v += 1) {
 - `{ fresh: true }`：起一个**新** agent，可以另外指定 `role` / `provider` / `thinking` / `cwd`（不给就沿用前一次的）。提示词 = 原来的提示词 + 你的话 + "上一版（另一个 agent 写的）在 `<文件>`"，调用的 `revises` 指向被改的那次。什么时候换人由流程定（"这一处已经被打回两次"）；缺省接着原 agent。`fresh` 不和换 step 合用。
 - 原来的 agent 已经不在了（`inspect` 报 `AGENT_NOT_FOUND`）、Paseo CLI 太旧（`send` 不认 `--output-schema`）、执行层不会 `send`：运行时自动按 `fresh` 起新的，记一条 `caveat`，不让运行失败。换 step 问时，新 agent 会被告知前一个 agent 的答案在哪个文件。别的失败（连不上 daemon）是这次调用自己的失败，**不会**悄悄起新 agent 花钱。
 - 一个 agent 现在可以对应多个调用：`call.end.cost` 记各自那几轮，`run.end.cost.agentCount` 数的是 agent。读事件的人按 `call.start.continues` 把它们串起来（EVENTS.md）。
-- 现成的最小例子：`flows/again-smoke.mjs`（一个 fast 角色，几分钱，不过人闸）。
+- 现成的最小例子：`test/flows/again-smoke.mjs`（一个 fast 角色，几分钱，不过人闸）。
 
 ### 做过的事不重做：`$.step` 和日志
 
@@ -244,7 +244,7 @@ await $.resumeWith(null);                       // 收回：这次停下以后�
 **调用方把续跑点给人看过的，用 `--expect <指纹>` 交回来**（指纹 = 流程名和输入的 `pointPrint`）：运行时开跑前再读一次，点变了就拒，免得给人看的是 A、起来的是 B。
 细节和读者怎么做：[EVENTS.md](EVENTS.md)「接着跑」。
 
-`flows/resume-smoke.mjs` 是不花钱的演示（`resume: "auto"`，两段，各一张人闸卡）：`orch run resume-smoke --gate-timeout 30m …` 停在第 1 段，`orch resume <runId>` 接着：
+`test/flows/resume-smoke.mjs` 是不花钱的演示（`resume: "auto"`，两段，各一张人闸卡）：先把 `test/flows` 加进测试配置的 `flowsDirs`，`orch run resume-smoke --gate-timeout 30m …` 停在第 1 段，`orch resume <runId>` 接着：
 第 1 段做过的（记下开始时间的步骤）不再做、第 1 张卡不再问，起第 2 张卡；批了就完成，过期了还能再接，不批则停下不再提供接着跑；同一次停下再接一次被拒。
 
 ### 能在花费前发现的错，都在花费前报
@@ -257,7 +257,7 @@ await $.resumeWith(null);                       // 收回：这次停下以后�
 | 每次调用开始前 | 角色存在、thinking 绑定、prompt 读的字段调用方都传了、provider 有栅栏、没传 `mode`、grant 够 |
 
 `orch check` **查不了**的，也列在它的输出里（`notChecked`）：`$.ask` 用的角色名（到调用时才解析——所以
-把角色当输入的 flow 要在第一次 ask 之前用 `$.ctx.role()` 自己查，committee 和 advisor 都这么做）；
+把角色当输入的 flow 要在第一次 ask 之前用 `$.ctx.role()` 自己查，committee 这么做）；
 prompt 渲染（要有输入）；`run()` 里面才定义的 step；换了写法的 `$.phase`/`.gate` 调用（扫描是文本的）；
 flow 的逻辑本身。
 
@@ -294,7 +294,7 @@ schema 返回，那样东西就静默丢了——没有任何测试能抓到这�
 `title` 和 `headline` 是给人看的，模型看不到，节点图用它们画节点：`title` 是节点名（写中文；调用点
 `$.ask(..., { title })` 可以按这一次覆盖它，比如"成员 A（planner）独立分析"；都没写就是 `[name]`），它也是
 Paseo 上那个 agent 的标题。`headline` 是 `returns` 里的一个键，说回答里哪个字段能一句话概括这次调用，
-节点上就显示那个字段——选最短、最像结论的那个（advisor 的 `verdict`、assess 的 `converged`），
+节点上就显示那个字段——选最短、最像结论的那个（assess 的 `converged`），
 写成 `returns` 里没有的键，`define` 当场报错。
 
 ## R1. prompt 说"做什么"，schema 说"交什么"，两边不重复
@@ -795,7 +795,7 @@ flow 要停下来等人拍板时，用 `$.gate({ title, content, name, summary, 
 实测：
 - 2026-09-23，旧机制（载体抄原文）：拒绝路径、过期路径、人在 App 上批准一个真实补丁的回放。
 - 2026-10-21，新机制：`orch-gate` 载体在真 daemon 上起卡；人在 App 上批准判 `allowed / button`；
-  点「不批」判 `denied / button`；在对话里打字判 `denied / typed`，打的字进了 `reason`。用的都是 `flows/gate-smoke.mjs`。
+  点「不批」判 `denied / button`；在对话里打字判 `denied / typed`，打的字进了 `reason`。用的都是 `test/flows/gate-smoke.mjs`。
 
 **审批渠道的方向**：判定语义（结果只看回执、超时替人拒绝、没有 `gate:allow`）与渠道分开。任何渠道，只要应答的是
 载体的这个权限请求，就落到同一处判定。决定句和说明放在权限请求的标准字段 `title`、`description` 里，IM 渠道

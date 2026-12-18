@@ -2,12 +2,12 @@
 // which one it named the first time. A few cents; it is how a person checks, against a real Paseo, that `$.again` goes to the
 // agent that answered -- and that the agent remembers -- instead of starting a new one.
 //
-//   node runtime/orch.mjs run flows/again-smoke.mjs
+//   node runtime/orch.mjs run test/flows/again-smoke.mjs
 //
 // In the run's events the second call has `continues` pointing at the first and the same agent; the agent's own conversation
 // holds both messages.
 
-import { flow, define, text } from "../runtime/flow.mjs";
+import { flow, define, text } from "../../runtime/flow.mjs";
 
 const name = define({
   name: "name-a-colour",

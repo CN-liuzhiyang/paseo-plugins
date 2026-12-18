@@ -40,7 +40,8 @@ runtime/
   roster.mjs     读 roles/，严格解析；角色绑定
   config.mjs     本机配置（~/.paseo-orchestration/config.json）
   smoke.mjs      升级后回归检查（经真实 Paseo）
-flows/       固化的编排流程（committee、advisor；gate-smoke 是人闸冒烟、resume-smoke 是接着跑冒烟，都不花钱；answer-smoke 是打回冒烟、again-smoke 是接着问冒烟，都是几分钱）
+flows/       内置流程 committee
+test/flows/  测试样例，不列入流程目录
 roles/       一个角色一个 .md：provider/model、thinking、常驻指令
 test/        单测（假执行层，不花钱）、fixture 生成、类型探针
 fixtures/    committee.jsonl：一次完整运行的事件样例
@@ -54,8 +55,7 @@ docs/        设计稿（affair-workspace.md：同一事项的 agent 放进同�
 ```bash
 node runtime/orch.mjs check flows/committee.mjs     # 不花钱：元信息、step、阶段、grants
 node runtime/orch.mjs run flows/committee.mjs --question "<问题>" --committee cheap --rounds 3 --assessor worker
-node runtime/orch.mjs run flows/advisor.mjs --question "<问题>" --role reviewer
-node runtime/orch.mjs run flows/advisor.mjs --input @args.json --timeout 30m
+node runtime/orch.mjs run flows/committee.mjs --input @args.json --timeout 30m
 
 npm test                                            # 单测，不需要 daemon
 node runtime/smoke.mjs                              # 不花钱的检查（含 roles 里的模型 id、thinking id、栅栏）
@@ -70,7 +70,7 @@ node runtime/smoke.mjs --agent                      # 再加两次真实 haiku �
 
 ```js
 import { runFlow } from "paseo-orchestration/runtime/run.mjs";
-const result = await runFlow("/abs/path/flows/advisor.mjs", { input: { question, role: "reviewer" }, timeout: "30m" });
+const result = await runFlow("/abs/path/flows/committee.mjs", { input: { question, committee: "cheap", rounds: 3, assessor: "worker" }, timeout: "30m" });
 ```
 
 `runFlow` 只在运行开始之前抛错（`RunRefused`）；开始之后，失败、超时都在返回值和 `run.end` 里。
@@ -172,7 +172,7 @@ node runtime/orch.mjs settle <runId> <步骤> --done '<值的 JSON>' | --not-don
 - **前面做过的不重做。** 流程用 `$.step` 把一件事圈出来，`$.ask`、`$.gate` 本来就是可沿用的：同一条线上的运行共用一份日志，接着跑的运行从日志里拿
   值、答案、人答过的卡，而不是再做、再花钱、再问人。不能撤回的步骤（`once`）开始前先落盘，开始了没有结果就不凭猜测再做一遍，停下等人用 `settle` 了结。
   声明 `resume: "auto"` 的流程，"接着跑"就是用同样的输入再跑一遍。规范见 [CONVENTIONS.md](CONVENTIONS.md)「做过的事不重做」。
-- 要试一遍不花钱的：`flows/resume-smoke.mjs`（`resume: "auto"`，两段，各一张人闸卡：第一段停下，接着跑时第一段的步骤和卡沿用，起第二张卡）。
+- 要试一遍不花钱的：把 `test/flows/` 加进测试配置的 `flowsDirs`，运行 `test/flows/resume-smoke.mjs`（`resume: "auto"`，两段，各一张人闸卡：第一段停下，接着跑时第一段的步骤和卡沿用，起第二张卡）。
 
 ## 数据不在这里
 
@@ -228,7 +228,7 @@ CLI 已经覆盖全部编排动作：
 
 ## 几个结构性决定
 
-**只有一种脚本格式。** 以前有两套：脚本各自手写 `main`（生命周期写了四遍，已经走偏：advisor、committee
+**只有一种脚本格式。** 以前有两套：脚本各自手写 `main`（生命周期写了四遍，已经走偏：committee
 失败时不记结束，运行 id 字段名不一，caveats 各自手抄），和一个 `eval` 入口（把源码包进 AsyncFunction，
 **不能有 import**——已实测报 `Cannot use import statement outside a module`——现有脚本都跑不了）。
 现在 flow 只写 `run`，生命周期由唯一的运行器负责，`eval` 删掉了。
