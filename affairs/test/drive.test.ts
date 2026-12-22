@@ -166,10 +166,27 @@ test("dispatch approves MCP parameters with labels, finish subscription and file
   const args = made.createAgent!;
   assert.equal(args.workspaceId, "other-workspace");assert.equal(args.provider, "claude/example");
   assert.deepEqual(args.labels, { "affairs.affair": f.id, "affairs.role": "dispatched" });
-  assert.deepEqual(args.settings, { thinkingOptionId: "high", modeId: "bypassPermissions" });assert.equal(args.notifyOnFinish, true);
+  assert.deepEqual(args.settings, { thinkingOptionId: "high", modeId: "bypassPermissions" });
+  assert.equal(args.subscribe, true);
+  assert.equal(args.title, "改进工具：contract");
   assert.equal(args.initialPrompt, `先完整读派活说明 ${contract}，再读这件事的 README ${path.join(f.w.ctx.policy.workDir, f.id, "README.md")}，照说明做。`);
   assert.deepEqual(JSON.parse(made.text!.slice(made.text!.indexOf("{"))), args);
   assert.equal(f.state().dispatched.length, 0);assert.equal(f.state().lines.at(-1).kind, "dispatch.approved");
+});
+
+test("dispatch caps the combined title at 60 UTF-16 code units without splitting a character", async () => {
+  const f = fixture();
+  f.put([{ kind: "budget", usd: 20 }]);
+  const ctx = f.main();
+  const contract = path.join(f.w.dir, "contract.md");
+  writeFileSync(contract, "契约");
+  const prefix = `改进工具：${"长".repeat(54)}`;
+  for (const [suffix, expected] of [["标题", `${prefix}标`], ["🚀标题", prefix]]) {
+    const title = `${"长".repeat(54)}${suffix}`;
+    const result = await dispatch(ctx, f.id, { contract, title });
+    assert.ok(result.ok, result.text);
+    assert.equal(result.createAgent?.title, expected);
+  }
 });
 
 test("a dispatch that names no model starts on drive.workerRole, falling back to drive.role", async () => {
