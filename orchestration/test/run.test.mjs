@@ -155,7 +155,7 @@ test("committee: a failed respond keeps the member's last position and the paid 
 });
 
 test("committee: a failed analyze stops with what the other member said", async () => {
-  const executor = fakeExecutor({ answer: committeeAnswers({ fail: ["analyze:claude/claude-sonnet-5-6[1m]:1"] }) });
+  const executor = fakeExecutor({ answer: committeeAnswers({ fail: ["analyze:claude/claude-sonnet-5-6:1"] }) });
   const result = await run(committee, { input: COMMITTEE_INPUT, executor });
 
   assert.equal(result.outcome, "stopped");
@@ -1095,10 +1095,10 @@ test("shipped flows say how they came out", async () => {
   const single = await run(committee, { input: { ...COMMITTEE_INPUT, rounds: 1 }, executor: fakeExecutor({ answer: committeeAnswers() }) });
   assert.equal(single.summary, "只做了独立分析，没有裁决");
 
-  const noAssess = await run(committee, { input: COMMITTEE_INPUT, executor: fakeExecutor({ answer: committeeAnswers({ fail: ["assess:claude/claude-sonnet-5-6[1m]:1"] }) }) });
+  const noAssess = await run(committee, { input: COMMITTEE_INPUT, executor: fakeExecutor({ answer: committeeAnswers({ fail: ["assess:claude/claude-sonnet-5-6:1"] }) }) });
   assert.equal(noAssess.summary, "裁决失败，1 轮没有结论（1 次调用失败）");
 
-  const stopped = await run(committee, { input: COMMITTEE_INPUT, executor: fakeExecutor({ answer: committeeAnswers({ fail: ["analyze:claude/claude-sonnet-5-6[1m]:1"] }) }) });
+  const stopped = await run(committee, { input: COMMITTEE_INPUT, executor: fakeExecutor({ answer: committeeAnswers({ fail: ["analyze:claude/claude-sonnet-5-6:1"] }) }) });
   assert.equal(stopped.outcome, "stopped");
   assert.equal(stopped.summary, "独立分析失败（worker），没有进入辩论");
 
