@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { append, fold, load, read } from "../server/lib/log.mjs";
 import * as ops from "../server/lib/ops.mjs";
 import { budgetGate, budgetQuestion, budgetText, spendOf } from "../server/lib/drive.mjs";
 import { dispatch, dispatchCosts, dispatchOpen } from "../server/lib/dispatch.mjs";
 import { stepLines, workSteps } from "../server/lib/steps.mjs";
-import { chatPrompt } from "../server/lib/chat.mjs";
+import { chatCreateOptions, chatPrompt } from "../server/lib/chat.mjs";
 import { refreshWork } from "../server/lib/workdir-git.mjs";
 import { panelOf } from "../server/lib/panel.mjs";
 import { linkContext } from "../server/lib/links.mjs";
@@ -267,6 +267,61 @@ function chatsFixture() {
   const restart = () => createChats({ ctx: f.w.ctx, paseo, state: f.state, write: (_id, entries) => { f.put(entries); }, log: () => {}, changed: () => {}, view: () => null });
   return { ...f, chats: restart(), restart, sent, worker, busy: (value: boolean) => { busy = value; } };
 }
+
+test("a dedicated responsibility follows the main chat across creation, quiet turns, an edit and a due wake", async () => {
+  const f = chatsFixture();
+  const folder = path.join(f.w.ctx.policy.workDir, f.id);
+  const file = path.join(folder, "RESPONSIBILITY.md");
+  const prompt = () => chatCreateOptions(f.w.ctx, f.state()).config.systemPrompt;
+  const brief = async () => (await ops.brief(f.main(), f.id, { chat: true })).text;
+  const plain = prompt();
+  writeFileSync(file, "  \n");
+  assert.equal(prompt(), plain);
+  writeFileSync(file, "\uFEFF盯交付结果，尽早发现延期。\n");
+  writeFileSync(path.join(folder, "history.md"), "不应塞进上下文的案例");
+  assert.match(prompt(), /盯交付结果/);
+  assert.ok(prompt().includes(folder));
+  assert.doesNotMatch(prompt(), /不应塞进/);
+  assert.match(await brief(), /盯交付结果/);
+  assert.match(await brief(), /盯交付结果/);
+  writeFileSync(file, "现在优先跟进退款。");
+  f.put([{ kind: "next", next: new Date(f.w.now()).toISOString(), waitingFor: "核对结果" }]);
+  await f.chats.tellDrive(f.id);
+  assert.equal(f.sent.length, 1);
+  assert.match(f.sent[0].text, /brief --chat/);
+  assert.doesNotMatch(f.sent[0].text, /跟进退款/);
+  const latest = await brief();
+  assert.ok(latest.includes(folder));
+  assert.match(latest, /跟进退款/);
+  assert.doesNotMatch(latest, /盯交付结果|不应塞进/);
+  assert.match(prompt(), /跟进退款/);
+  assert.doesNotMatch(JSON.stringify(read(f.w.root, f.id)), /跟进退款/);
+  unlinkSync(file);
+  assert.equal(prompt(), plain);
+  assert.doesNotMatch(await brief(), /跟进退款|盯交付结果/);
+});
+
+test("a quiet watch chat only sees its own responsibility and tolerates an unusable file", async () => {
+  const f = fixture();
+  f.put([{ kind: "mode", mode: "watch" }]);
+  const base = f.w.ctx.policy.workDir;
+  const file = path.join(base, f.id, "RESPONSIBILITY.md");
+  append(f.w.root, "other", [{ kind: "created", id: "other", title: "另一个事项", projects: [] }], { now: f.w.now() });
+  mkdirSync(path.join(base, "other"));
+  writeFileSync(path.join(base, "other", "RESPONSIBILITY.md"), "另一件事的职责");
+  const brief = async () => (await ops.brief(f.main(), f.id, { chat: true })).text;
+  await brief();
+  assert.equal(await brief(), "没有新的。");
+  writeFileSync(file, "关注测试覆盖。");
+  assert.match(await brief(), /关注测试覆盖/);
+  assert.doesNotMatch(await brief(), /另一件事/);
+  const refused = await ops.brief(f.main(), "other", { chat: true });
+  assert.equal(refused.ok, false);
+  assert.match(refused.text, /这个对话只管 drive-example/);
+  unlinkSync(file);
+  mkdirSync(file);
+  assert.match(await brief(), /无法读取/);
+});
 
 test("idle drive reminders wait 72 hours, wait for a busy main and survive restart", async () => {
   const f = chatsFixture();

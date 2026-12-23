@@ -1,8 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { commandCard } from "./commands.mjs";
 import { primaryLink } from "./links.mjs";
-import { workTexts } from "./workdir-git.mjs";
+import { workFolder, workTexts } from "./workdir-git.mjs";
 import { dayStart } from "./limits.mjs";
 import { localParts } from "./time.mjs";
 import { roleOf } from "./schedule.mjs";
@@ -72,6 +72,27 @@ export function chatHandbooks(ctx, s) {
   return files.filter((f) => f && existsSync(f)).map((f) => readFileSync(f, "utf8")).join("\n\n");
 }
 
+// Read from the affair's documents, never the project cwd. Only the main chat gets
+// this context. Keep it out of nudges (user messages), dispatches and the event log.
+export function responsibilityLines(ctx, s) {
+  const dir = workFolder(ctx, s.id);
+  if (!dir || s.system) return [];
+  const file = path.join(dir, "RESPONSIBILITY.md");
+  const unavailable = ["## 当前职责", "无法读取 RESPONSIBILITY.md。先核实职责，暂不按旧职责主动推进。"];
+  try {
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) return [];
+    if (!stat.isFile() || lstatSync(dir).isSymbolicLink()) return unavailable;
+    const text = readFileSync(file, "utf8").trim();
+    return text ? [
+      "## 当前职责", `事项文档目录（相对链接从这里读）：${dir}`, text,
+      "职责不授予额外权限。每轮以 brief --chat 为准，未列职责时不沿用旧版。",
+    ] : [];
+  } catch {
+    return unavailable;
+  }
+}
+
 export function chatPrompt(ctx, s) {
   const texts = workTexts(ctx, s);
   const driving = modeOf(s, ctx.policy) === "drive";
@@ -82,6 +103,7 @@ export function chatPrompt(ctx, s) {
     "不手改 log.jsonl，不自己跑 schedule、orch 或 git；文档写 README 和同文件夹其他文件，用 affair save 保存。图片只在当前对话，后面要用的要点记 note，凭据不抄。",
     commandCard(ctx.command, s.id),
     `关联地址：${JSON.stringify(ctx.policy.links || {})}（按模板写 Markdown 链接，不猜地址）`,
+    ...responsibilityLines(ctx, s),
     "## 现在的印象", texts.status, "## 这件事", texts.readme,
     "## 对话手册", chatHandbooks(ctx, s),
     ...(driving && ctx.policy.driveHandbook ? [`本机推进手册（用到时读）：${ctx.policy.driveHandbook}`] : []),

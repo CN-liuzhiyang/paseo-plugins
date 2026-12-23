@@ -1,6 +1,6 @@
 import { createWatch } from "./kit";
 import assert from "node:assert/strict";
-import { mkdirSync, readdirSync, readFileSync, rmdirSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { createEngine, type PaseoLike } from "../server/engine";
@@ -133,6 +133,10 @@ test("each adoption overwrites the same prompt file with current instructions", 
     const dir = affairDir(s.w.root, s.id);
     const promptFile = path.join(dir, "chat-prompt.md");
     const before = readFileSync(promptFile, "utf8");
+    s.w.ctx.policy.workDir = path.join(s.w.dir, "work");
+    const docs = path.join(s.w.ctx.policy.workDir, s.id);
+    mkdirSync(docs, { recursive: true });
+    writeFileSync(path.join(docs, "RESPONSIBILITY.md"), "持续核对预约结果。");
     s.w.ctx.command += " --paseo-home updated";
     s.w.advance(1000);
     s.agents.get("new")!.status = "error";
@@ -140,6 +144,8 @@ test("each adoption overwrites the same prompt file with current instructions", 
     await s.engine.scan(s.id);
     const current = readFileSync(promptFile, "utf8");
     assert.notEqual(current, before);
+    assert.match(current, /持续核对预约结果/);
+    assert.doesNotMatch(s.sent[1].text, /持续核对预约结果/);
     assert.equal(current, chatPrompt(s.w.ctx, load(s.w.root, s.id)));
     assert.deepEqual(readdirSync(dir).filter((name) => name.startsWith("chat-prompt")), ["chat-prompt.md"]);
     await s.engine.scan(s.id);

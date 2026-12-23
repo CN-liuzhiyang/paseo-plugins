@@ -18,7 +18,7 @@ import { clampMax, findTurns, handoffSection, normalize, oneTurn, parseLogs, say
 import { hrefOf, normalizedLink, primaryLink, parseLink, usableTemplates } from "./links.mjs";
 import { finishWork, refreshWork, restoreWork, saveWork, sizeWarnings, workTexts } from "./workdir-git.mjs";
 import { projectList } from "./project-context.mjs";
-import { chatHandbooks } from "./chat.mjs";
+import { chatHandbooks, responsibilityLines } from "./chat.mjs";
 import { keep } from "./attach.mjs";
 import * as workspace from "./workspace.mjs";
 import { loadPolicy, defaultRoot } from "./policy.mjs";
@@ -1565,8 +1565,10 @@ async function briefChat(ctx, s) {
   const driving = modeOf(s, ctx.policy) === "drive";
   const freshSteps = driving || s.lines.some((l) => l.seq > cut && ["read", "watch.read"].includes(l.kind) && l.steps);
   const freshWarning = s.notes.some((n) => n.seq > cut) && staleLine(s, now).length > 0;
-  const text = content.length || freshSteps || freshWarning ? [
+  const responsibility = responsibilityLines(ctx, s);
+  const text = responsibility.length || content.length || freshSteps || freshWarning ? [
     `# 事项 ${s.id}：${s.title}`,
+    ...responsibility,
     `现在：${s.nowText || "还没看过"}　在等：${s.next?.waitingFor || "还没定"}`,
     ...staleLine(s, now), ...stepLines(s, now, ctx.policy),
     ...(driving ? [`方式：我来推。${budgetText(ctx, s)}`] : []),
