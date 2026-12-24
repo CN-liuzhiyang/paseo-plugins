@@ -3,12 +3,12 @@ import path from "node:path";
 import { ID } from "./log.mjs";
 import { keyOfDir, matchesProject } from "./projects.mjs";
 
-export async function projectList(policy, cwd, limit = 5, key) {
+export async function projectList(policy, cwd, limit = 5, key, listed = (_id) => true) {
   if (!policy.workDir || !existsSync(policy.workDir)) return "";
   key ??= await keyOfDir(cwd, policy);
   const hits = [];
   for (const item of readdirSync(policy.workDir, { withFileTypes: true })) {
-    if (!item.isDirectory() || !ID.test(item.name)) continue;
+    if (!item.isDirectory() || !ID.test(item.name) || !listed(item.name)) continue;
     const file = path.join(policy.workDir, item.name, "status.md");
     if (!existsSync(file)) continue;
     const text = readFileSync(file, "utf8");

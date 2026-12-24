@@ -8,6 +8,7 @@ export function commandCard(command = "affair", id = "<编号>") {
     `${command} flow ${id} [流程] [--resume|--trial] [--again]：他点名才起，一句话只起一次。`,
     `${command} pause ${id} --until T / stop ${id} / resume ${id} / undo ${id}：照他说的办。`,
     `${command} history ${id} [--q 词]：找以前的一问一答。`,
+    `${command} show <别的编号|名字> [--log]：工作事项的主对话可只读查别的工作事项；写仍只能写自己的，私事查不到。`,
     `${command} renew ${id}：他说「换个新对话」才跑，这一轮说完换新。`,
     `${command} save ${id} [--msg-file F]：保存 README 和同文件夹的文档。`,
     `${command} new --id short-name --title T [--readme-file F]：创建派生事项，自动记来源；初始说明随创建保存。`,
@@ -48,8 +49,8 @@ const usage = {
   save: "save <编号> [--msg-file F]：只提交这件事的文件夹并推送；README 建议 ≤4 KB，status ≤2 KB，对话手册合计 ≤4 KB。",
   here: "here [--cwd D]：列出这个项目上在进行的事。",
   attach: "attach <编号>：打印 status 和 README，绑定调用方；之后可 note --mine 和 ask，不能派活或批额度。看一眼不能 attach。",
-  find: "find <词|kind:ref>：按编号、标题或关联定位在盯的事。",
-  show: "show <编号|名字> [--log]：看进展或完整经过。",
+  find: "find <词|kind:ref>：按编号、标题或关联定位在盯的事。事项的对话里只列自己的和工作事项，ls、here 相同。",
+  show: "show <编号|名字> [--log]：看进展或完整经过，只读。\n工作事项当前的主对话也能查别的工作事项（名字只找在盯的，办完的用编号，ls 里有）；换下的旧对话、私事的对话只能查自己的。个人、家庭和领域不明的事项对别的对话一律答没找到。跨事项看的经过有记下的用户原话，没有换对话时抄下的聊天副本；聊天原文（history）和 brief 不跨事项。",
   ls: "ls：列出在盯的事。", stats: "stats：查看花费。", doctor: "doctor：检查实际 policy、环境、文档大小和推送故障。",
   "pause-all": "pause-all：回退用，停全部计划并记下。", "resume-all": "resume-all：恢复之前暂停的计划。",
 };

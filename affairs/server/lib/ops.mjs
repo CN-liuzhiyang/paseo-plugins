@@ -127,6 +127,7 @@ export function writeProgress(ctx, s) {
 export async function callerInfo(ctx) {
   const agentId = process.env.PASEO_AGENT_ID;
   if (!agentId) return { by: "human", chatFor: "", agentId: "" };
+  let bound = "";
   // `paseo agent inspect` does not print labels, but `paseo ls --label key=value` filters by them: ask whether this session is among
   // the ones carrying a given label. An exact value is needed, so the candidates are the plans and affairs this root knows.
   const has = async (pair) => {
@@ -136,12 +137,12 @@ export async function callerInfo(ctx) {
   };
   try {
     const ids = listIds(ctx.root);
+    bound = ids.find((id) => loadState(ctx.root, id).chats.some((chat) => chat.agentId === agentId)) ?? "";
     const plans = [...new Set(ids.map((id) => loadState(ctx.root, id).scheduleId).filter(Boolean))];
     const looks = await Promise.all(plans.map((p) => has(`paseo.schedule-id=${p}`)));
     if (looks.some(Boolean)) return { by: "look", chatFor: "" };
     if (ids.some((id) => loadState(ctx.root, id).dispatched.some((worker) => worker.agentId === agentId))) return { by: "attached", chatFor: "", agentId };
     // Adopted chats were created without our labels; their binding is in the same log as the chats we made.
-    const bound = ids.find((id) => loadState(ctx.root, id).chats.some((chat) => chat.agentId === agentId));
     if (bound) return { by: "chat", chatFor: bound };
     // Workers can arrive before the cost scan has recorded them. Their launch label already identifies them.
     if (await has("affairs.role=dispatched")) return { by: "attached", chatFor: "", agentId };
@@ -156,7 +157,8 @@ export async function callerInfo(ctx) {
     const attached = ids.some((id) => loadState(ctx.root, id).attached.includes(agentId));
     return { by: attached ? "attached" : "human", chatFor: "", agentId };
   } catch {
-    return { by: "look", chatFor: "" };
+    // Paseo did not answer. A look may read any affair, so a chat the logs know keeps its own affair as the limit of what it reads.
+    return { by: "look", chatFor: bound };
   }
 }
 export const callerOf = async (ctx) => (await callerInfo(ctx)).by;
@@ -299,7 +301,7 @@ export async function save(ctx, ref, message = "") {
 }
 
 export async function here(ctx, cwd = process.cwd()) {
-  return { ok: true, text: await projectList(ctx.policy, cwd, Infinity) || "本项目没有在进行的事。" };
+  return { ok: true, text: await projectList(ctx.policy, cwd, Infinity, undefined, (id) => mayList(ctx, loadState(ctx.root, id))) || "本项目没有在进行的事。" };
 }
 
 export async function attach(ctx, ref) {
@@ -325,12 +327,24 @@ const lookRefused = (what) => fail(`这是看一眼的会话，不能${what}，�
 /** @returns {Result} */
 const chatRefused = (what) => fail(`这是对话的会话，不能${what}。`);
 
+// What the owners of work affairs share with each other. A log without a domain is an old one, and those are work (fold says so);
+// a domain this code does not know, or a log whose `created` line cannot be read, is not taken for work.
+const isWork = (s) => Boolean(s.id) && !s.system && s.domain === "work";
+/** Whether a caller may be told that this affair exists. Only the chat of an affair is held to it: its own and work, nothing private. */
+const mayList = (ctx, s) => !ctx.chatFor || s.id === ctx.chatFor || isWork(s);
+
 /** @returns {{ hits: any[], names: string[] }} */
-export function find(ctx, word, { closed = false } = {}) {
+export function find(ctx, word, options = {}) {
+  const { hits, names } = matching(ctx, word, options);
+  return { hits: hits.filter((s) => mayList(ctx, s)), names };
+}
+
+/** Every affair the word fits, also those the caller may not be told of; `names` are only those it may. */
+function matching(ctx, word, { closed = false } = {}) {
   const open = listIds(ctx.root).map((id) => loadState(ctx.root, id)).filter((s) => !s.system && (closed || isOpen(s)));
   const w = word.trim().toLowerCase().replace(/^#/, "");
   const hits = open.filter((s) => s.id.toLowerCase() === w || s.links.some((l) => l.toLowerCase() === w) || s.title.toLowerCase().includes(w) || (w && s.title.toLowerCase().replace(/^#/, "").includes(w)));
-  return { hits, names: open.map((s) => s.title) };
+  return { hits, names: open.filter((s) => mayList(ctx, s)).map((s) => s.title) };
 }
 
 /** An id or a name to the one affair meant, or the sentence that asks which. */
@@ -338,17 +352,43 @@ export function find(ctx, word, { closed = false } = {}) {
 export function resolve(ctx, ref, { closed = false } = {}) {
   const got = resolveAny(ctx, ref, { closed });
   // A chat session is the chat of one affair, and of no other.
-  if (got.s && byChat(ctx) && ctx.chatFor && got.s.id !== ctx.chatFor) return { text: `这个对话只管 ${ctx.chatFor} 这一件事，别的事项碰不了。` };
+  if (got.s && byChat(ctx) && ctx.chatFor && got.s.id !== ctx.chatFor) return outOfReach(ctx, ref, got.s);
   return got;
+}
+
+/** An affair it may not be told of is answered like one that does not exist. */
+const outOfReach = (ctx, ref, s) => ({ text: mayList(ctx, s) ? `这个对话只管 ${ctx.chatFor} 这一件事，别的事项碰不了。` : say.notFound(ref, find(ctx, ref).names) });
+
+/**
+ * For `show` and nothing else: the current main chat of a work affair may also read the other work affairs. Whatever writes,
+ * asks, starts or binds goes through `resolve`, which keeps a chat to its own affair.
+ * @returns {{ s?: any, text?: string }}
+ */
+function resolveToRead(ctx, ref) {
+  if (!(byChat(ctx) && currentMain(ctx) && isWork(loadState(ctx.root, ctx.chatFor)))) {
+    const got = resolve(ctx, ref);
+    return got.s && ctx.chatFor && got.s.id !== ctx.chatFor ? outOfReach(ctx, ref, got.s) : got;
+  }
+  const { hits, names } = find(ctx, ref);
+  // An id means that affair and no other: when it is a private one, a work affair whose title has the same word is not given for it.
+  const word = ref.trim().toLowerCase().replace(/^#/, "");
+  const named = listIds(ctx.root).find((id) => id.toLowerCase() === word);
+  if (named && !mayList(ctx, loadState(ctx.root, named))) return { text: say.notFound(ref, names) };
+  if (ID.test(ref) && existsSync(path.join(ctx.root, ref))) return { s: state(ctx, ref) };
+  if (hits.length === 1) return { s: state(ctx, hits[0].id) };
+  return { text: hits.length > 1 ? say.which(hits.map((h) => h.title)) : say.notFound(ref, names) };
 }
 
 /** @returns {{ s?: any, text?: string }} */
 function resolveAny(ctx, ref, { closed = false } = {}) {
   if (ID.test(ref) && existsSync(path.join(ctx.root, ref))) return { s: state(ctx, ref) };
-  let { hits, names } = find(ctx, ref);
-  if (hits.length === 0 && closed) hits = find(ctx, ref, { closed: true }).hits;
+  let { hits, names } = matching(ctx, ref);
+  if (hits.length === 0 && closed) hits = matching(ctx, ref, { closed: true }).hits;
   if (hits.length === 1) return { s: state(ctx, hits[0].id) };
-  return { text: hits.length > 1 ? say.which(hits.map((h) => h.title)) : say.notFound(ref, names) };
+  // Still refused when the other one is private (a write is not let through for it), but only what may be named is named.
+  const told = hits.filter((h) => mayList(ctx, h));
+  if (told.length === 1 && hits.length > 1) return { text: `请用编号指明是哪件：「${told[0].title}」是 ${told[0].id}。` };
+  return { text: told.length > 1 ? say.which(told.map((h) => h.title)) : say.notFound(ref, names) };
 }
 
 /** @returns {Promise<Result>} */
@@ -1848,20 +1888,28 @@ export async function readTool(ctx, tool, args = {}, { forId = "" } = {}) {
 ${JSON.stringify(got.value)}${cite}` };
 }
 
+/** A line of the log as the chat of another affair reads it: without the turns copied from the old chat, and without a private affair it came from. */
+function forOthers(ctx, l) {
+  if (l.kind === "chat.handoff") return { ...l, turns: undefined };
+  if (l.kind === "created" && l.origin && !mayList(ctx, loadState(ctx.root, String(l.origin.affairId)))) return { ...l, origin: undefined };
+  return l;
+}
+
 /** @returns {Result} */
 export function show(ctx, ref, { log = false } = {}) {
-  const r = resolve(ctx, ref);
+  const r = resolveToRead(ctx, ref);
   if (!r.s) return fail(r.text);
   const s = r.s;
   const now = ctx.now();
+  const lines = ctx.chatFor && s.id !== ctx.chatFor ? s.lines.map((l) => forOthers(ctx, l)) : s.lines;
   const head = [`${s.id} 「${s.title}」 ${s.status} · ${modeText(s, ctx.policy)}${s.next && isOpen(s) && modeOf(s, ctx.policy) === "watch" ? `，下次 ${localParts(Date.parse(s.next.at), ctx.policy.tz).text}（${s.next.waitingFor}）` : ""}`, `现在：${s.nowText}`, ...s.facts.map((f) => `- ${f}`)];
   if (!log) return { ok: true, text: head.join("\n") };
-  return { ok: true, text: [...head, "", ...s.lines.map((l) => `#${l.seq} ${stamp(l.at, now, ctx.policy.tz)} ${l.kind} ${JSON.stringify({ ...l, seq: undefined, at: undefined, kind: undefined, data: undefined })}`)].join("\n") };
+  return { ok: true, text: [...head, "", ...lines.map((l) => `#${l.seq} ${stamp(l.at, now, ctx.policy.tz)} ${l.kind} ${JSON.stringify({ ...l, seq: undefined, at: undefined, kind: undefined, data: undefined })}`)].join("\n") };
 }
 
 /** @returns {Result} */
 export function ls(ctx) {
-  const rows = listIds(ctx.root).map((id) => loadState(ctx.root, id)).filter((s) => !s.system);
+  const rows = listIds(ctx.root).map((id) => loadState(ctx.root, id)).filter((s) => !s.system && mayList(ctx, s));
   return { ok: true, text: rows.map((s) => `${s.id}\t${s.status}\t${s.title}\t${modeText(s, ctx.policy)}\t${s.next ? s.next.at : ""}`).join("\n") || "（没有事项）" };
 }
 
