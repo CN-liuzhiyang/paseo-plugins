@@ -130,10 +130,16 @@ export function estimate(pool: Pick<Pool, "accounts">, serverTime: string, windo
   let used = 0;
   let total = 0;
   const windows: Array<NonNullable<ReturnType<typeof estimateWindow>> & { account: Account }> = [];
-  for (const account of pool.accounts) {
-    const weight = TIER_WEIGHTS[account.tier];
+  const usable = pool.accounts.flatMap((account) => {
     const window = estimateWindow(account, serverTime, windowId);
-    if (weight === null || window === null) continue;
+    return window ? [{ account, window, weight: TIER_WEIGHTS[account.tier] }] : [];
+  });
+  // Without any known tier there is nothing to weigh against, so count the accounts equally
+  // instead of hiding real quota data (CRS drops the tier when an account is saved in its admin UI).
+  const anyKnown = usable.some(({ weight }) => weight !== null);
+  for (const { account, window, weight: known } of usable) {
+    const weight = known ?? (anyKnown ? null : 1);
+    if (weight === null) continue;
     windows.push({ account, ...window });
     used += weight * window.usedPct;
     total += weight;

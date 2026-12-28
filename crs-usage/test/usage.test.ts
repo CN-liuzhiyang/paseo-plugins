@@ -143,7 +143,7 @@ test("mapping: null stays null, statuses, stale data, estimates, zero limit, exh
     assert.equal(JSON.stringify(partial.details).includes(account.alias), false);
   }
   for (const a of snapshot.pools[1].accounts) a.tier = "unknown";
-  assert.equal(estimate(snapshot.pools[1], snapshot.serverTime).usedPct, null);
+  assert.notEqual(estimate(snapshot.pools[1], snapshot.serverTime).usedPct, null);
   snapshot.key.daily.limit = 0;
   snapshot.key.daily.used = 3;
   const exhausted = mapUsage(snapshot);
@@ -801,9 +801,41 @@ test("pool regression: two Pro accounts at 100% and 4%, two unavailable; panel/n
   assert.equal(estimate(pool, snapshot.serverTime).included, 2);
   full.tier = "unknown";
   assert.equal(estimate(pool, snapshot.serverTime).usedPct, 4);
+  // Only unknown tiers are left: 100 and 4, equally weighted.
   low.state = "unavailable";
+  assert.equal(estimate(pool, snapshot.serverTime).usedPct, 52);
+  for (const account of pool.accounts) account.state = "unavailable";
   const empty = mapUsage(snapshot);
   if (empty.status === "available") assert.deepEqual(empty.windows, []);
+});
+
+test("unknown tiers: shown with equal weights when no tier is known, excluded next to a known tier", async () => {
+  const snapshot = snapshotSchema.parse(await fixture("pool-snapshot"));
+  const pool = snapshot.pools[0];
+  const [a, b] = pool.accounts;
+  pool.accounts = [a, b];
+  for (const [account, usedPct] of [
+    [a, 10],
+    [b, 40],
+  ] as const) {
+    account.state = "normal";
+    account.tier = "unknown";
+    account.windows = [{ id: "5h", usedPct, resetsAt: null }];
+  }
+  assert.equal(estimate(pool, snapshot.serverTime).usedPct, 25);
+  assert.equal(estimate(pool, snapshot.serverTime).included, 2);
+  a.tier = "max5";
+  assert.equal(estimate(pool, snapshot.serverTime).usedPct, 10);
+  assert.equal(estimate(pool, snapshot.serverTime).included, 1);
+  // A single account of unknown tier, one unavailable: the card still lists the platform.
+  a.tier = "unknown";
+  a.windows[0].usedPct = 0;
+  b.state = "unavailable";
+  const report = mapUsage(snapshot);
+  assert.equal(report.status, "available");
+  if (report.status !== "available") return;
+  assert.equal(report.windows.find((window) => window.id === "claude-pool-5h")?.usedPct, 0);
+  assert.match(report.details?.[0].value ?? "", /^Claude 1\/2/);
 });
 
 test("pool windows: reset counts as zero even without a value; missing 5h inherits an unreset exhausted week", async () => {
