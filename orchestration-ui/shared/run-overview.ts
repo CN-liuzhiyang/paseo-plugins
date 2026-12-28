@@ -103,6 +103,51 @@ export function mergeDuration(intervals: Array<[number, number]>): number {
 const URL_IN_TEXT = /https?:\/\/[^\s<>"'；，。！？、]+/gi;
 const SHORT_LINE = 56;
 
+const PROBLEM_LINES = 8;
+const PROBLEM_LINE = 240;
+// Machine output that says nothing to a reader: markup, attributes, stack frames, the recorded PATH.
+const NOISE = [/^<[/?!a-z]/i, /^[\w:-]+="[^"]*"\s*\/?>?$/, /^at\s.+:\d+:\d+\)?$/, /^\[exec node=/];
+
+/** The lines of a stop or error a person can read. `cut` says the original holds more than these. */
+export function problemLines(original: string) {
+  const kept: string[] = [];
+  let cut = false;
+  for (const raw of original.split(/\r?\n/)) {
+    const line = raw.trim().replace(/^原文末尾[：:]\s*/, "").replace(/^FlowNeedsHuman(?::[\w-]+)?[:：]?\s+/, "");
+    if (!line) continue;
+    const text = line.replace(/[；;]?\s*<\/?[a-z][\w-]*$/i, "");
+    if (!text || NOISE.some((pattern) => pattern.test(line)) || kept.some((earlier) => earlier.includes(text))) {
+      cut = true;
+      continue;
+    }
+    if (text !== line || text.length > PROBLEM_LINE) cut = true;
+    kept.push(text.length > PROBLEM_LINE ? `${text.slice(0, PROBLEM_LINE)}…` : text);
+  }
+  if (kept.length === 0) {
+    const text = original.trim();
+    return { lines: [text.slice(0, PROBLEM_LINE)], cut: text.length > PROBLEM_LINE };
+  }
+  return { lines: kept.slice(0, PROBLEM_LINES), cut: cut || kept.length > PROBLEM_LINES };
+}
+
+function linkedParts(line: string) {
+  const parts: Array<{ text: string; url: string | null }> = [];
+  let from = 0;
+  for (const match of line.matchAll(URL_IN_TEXT)) {
+    const address = match[0].replace(/[),.!?]+$/, "");
+    const url = webUrl(address);
+    if (!url) continue;
+    const at = match.index!;
+    if (from < at) parts.push({ text: line.slice(from, at), url: null });
+    const parsed = new URL(url);
+    const last = parsed.pathname.split("/").filter(Boolean).at(-1);
+    parts.push({ text: last && last.length <= 40 ? last : parsed.hostname, url });
+    from = at + address.length;
+  }
+  if (from < line.length) parts.push({ text: line.slice(from), url: null });
+  return parts;
+}
+
 export function resultText(original: string, heading: string) {
   const lines: string[] = [];
   let start = 0;
@@ -119,23 +164,7 @@ export function resultText(original: string, heading: string) {
   if (simple) return { conclusion: lines[0]!, lines: [] };
   return {
     conclusion: heading,
-    lines: (lines.length > 0 ? lines : [original]).map((line) => {
-      const parts = [];
-      let from = 0;
-      for (const match of line.matchAll(URL_IN_TEXT)) {
-        const address = match[0].replace(/[),.!?]+$/, "");
-        const url = webUrl(address);
-        if (!url) continue;
-        const at = match.index!;
-        if (from < at) parts.push({ text: line.slice(from, at), url: null });
-        const parsed = new URL(url);
-        const last = parsed.pathname.split("/").filter(Boolean).at(-1);
-        parts.push({ text: last && last.length <= 40 ? last : parsed.hostname, url });
-        from = at + address.length;
-      }
-      if (from < line.length) parts.push({ text: line.slice(from), url: null });
-      return parts;
-    }),
+    lines: (lines.length > 0 ? lines : [original]).map(linkedParts),
   };
 }
 
@@ -143,11 +172,28 @@ export function resultText(original: string, heading: string) {
 export function fallbackResult(run: RunState, top: Hero | null, status: RunStatus) {
   const reason = run.end?.stop?.reason || run.end?.error?.message || null;
   const original = reason || run.end?.summary || (!run.end ? top?.title : null) || "没有摘要";
-  const result = resultText(original, "");
   const extra = reason ? run.end?.summary : top?.subtitle;
+  const resume = run.end ? run.end.resume : status === "lost" ? run.resume : null;
+  if (reason) {
+    const { lines, cut } = problemLines(reason);
+    const single = lines.length === 1 && [...lines[0]!].length <= SHORT_LINE && !/https?:\/\//i.test(lines[0]!);
+    const title = run.end?.stop?.title;
+    // The summary is usually the same text cut short. Show it only when it says something the reason does not.
+    const news = extra?.split("\n").some((line) => !reason.includes(line.trim().replace(/…$/, "")));
+    return {
+      conclusion: single ? lines[0]! : title ? `停在「${title}」` : "",
+      lines: single ? [] : lines.map(linkedParts),
+      problem: true,
+      original: cut ? reason : null,
+      detail: news ? extra! : null,
+      resume,
+    };
+  }
   return {
-    ...result,
+    ...resultText(original, ""),
+    problem: false,
+    original: null,
     detail: extra && extra !== original && !original.includes(extra) ? extra : null,
-    resume: run.end ? run.end.resume : status === "lost" ? run.resume : null,
+    resume,
   };
 }

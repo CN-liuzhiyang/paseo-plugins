@@ -99,7 +99,8 @@ function GenericResult({ result, compact }: { result: ReturnType<typeof fallback
   const c = ui.theme.colors;
   const revision = /\b(?:r\d+|v?\d+\.\d+\.\d+)\b/;
   const big = { color: c.foreground, fontSize: compact ? 21 : 25, fontWeight: "600" as const };
-  const isRevision = (parts: typeof result.lines[number]) => parts.length === 1 && !parts[0]!.url &&
+  // Large revisions suit a release that went out. In a problem they would outshine what went wrong.
+  const isRevision = (parts: typeof result.lines[number]) => !result.problem && parts.length === 1 && !parts[0]!.url &&
     parts[0]!.text.length <= 64 && revision.test(parts[0]!.text);
   const hasVersion = result.lines.some(isRevision);
   const last = result.lines.at(-1);
@@ -120,10 +121,18 @@ function GenericResult({ result, compact }: { result: ReturnType<typeof fallback
             {section.map((parts, line) => parts.map(({ text, url }, part) => {
               const key = line + ":" + part;
               return url ? <ResultLink key={key} text={text} url={url} />
-                : <Text key={key} selectable style={[isRevision(parts) ? big : ui.styles.muted, { flexShrink: 1 }]}>{text}</Text>;
+                : <Text key={key} selectable style={[isRevision(parts) ? big : result.problem ? ui.styles.text : ui.styles.muted, { flexShrink: 1, minWidth: 0 }]}>{text}</Text>;
             }))}
           </View>
         ))}
+        {result.original ? (
+          <Expand label="完整原文" icon="FileText" color={c.foregroundMuted} inline>
+            <ScrollView nestedScrollEnabled style={{ maxHeight: 285, backgroundColor: c.surface0, borderRadius: 8 }} contentContainerStyle={{ padding: 10 }}>
+              <Text style={ui.styles.mono} selectable>{result.original}</Text>
+            </ScrollView>
+            <View style={ui.styles.row}><CopyButton text={result.original} label="复制全文" /></View>
+          </Expand>
+        ) : null}
       </View>
       {link?.url ? <ResultLink text={link.text} url={link.url} /> : null}
     </View>
@@ -172,7 +181,7 @@ export function RunOverview({ run, status, now, top, card, summary, compact, onS
           ) : null}
           {summary?.delivered ? (
             <Expand label={summary.delivered.title} icon="Package" color={ui.tone("success")} trailing={
-              <Text style={[ui.styles.small, { color: ui.tone("success") }]}>查看交付物</Text>
+              <Text style={[ui.styles.small, { color: ui.tone("success") }]}>查看</Text>
             }>
               {summary.delivered.items.map((item, index) => (
                 <View key={index} style={{ gap: 4 }}>

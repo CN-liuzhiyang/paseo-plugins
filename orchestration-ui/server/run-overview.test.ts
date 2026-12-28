@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { getResultSummary, type Ran } from "./catalog";
 import { foldEvents } from "../shared/run";
 import { inputGroups } from "../shared/detail";
-import { approvalsOf, elapsedOf, fallbackResult, historyTotals, overviewCost, overviewDuration, resultText } from "../shared/run-overview";
+import { approvalsOf, elapsedOf, fallbackResult, historyTotals, overviewCost, overviewDuration, problemLines, resultText } from "../shared/run-overview";
 
 const epoch = Date.parse("2026-01-01T00:00:00.000Z");
 const time = (ms: number) => new Date(epoch + ms).toISOString();
@@ -111,4 +111,45 @@ test("summary adapter returns null for missing, older and invalid producers", as
     assert.deepEqual(args, ["/orch.mjs", "summary", "fixture", "--log-dir=/logs with spaces"]);
     return { ...ran, stdout: JSON.stringify({ summary }) };
   }), summary);
+});
+
+const stopped = (reason: string, summary: string | null = null, title: string | null = null) => {
+  const { events, emit } = fixture();
+  emit("run.end", 100, { outcome: "stopped", durationMs: 100, summary, stop: { reason, phase: null, kind: "flow", step: null, title } });
+  return fallbackResult(foldEvents(events), null, "stopped");
+};
+const textOf = (result: ReturnType<typeof stopped>) => result.lines.map((parts) => parts.map(({ text }) => text).join(""));
+
+test("a problem keeps readable lines, hides markup and repeats, and offers the original", () => {
+  const reason = [
+    "copy-a：更新完成，r100 → r200", "copy-b：其他问题；路径缺失", "原文末尾：路径缺失",
+    "copy-c：冲突；<entry", '原文末尾：   props="none">', "<commit", '   revision="66721">', "<author>someone</author>", "</entry>",
+  ].join("\n");
+  const result = stopped(reason, "copy-a：更新完成，r100 → r200\ncopy-b：其他…");
+  assert.deepEqual(textOf(result), ["copy-a：更新完成，r100 → r200", "copy-b：其他问题；路径缺失", "copy-c：冲突"]);
+  assert.equal(result.problem, true);
+  assert.equal(result.original, reason);
+  assert.equal(result.detail, null);
+});
+
+test("a problem limits long output and never ends up empty", () => {
+  const long = Array.from({ length: 82 }, (_, index) => `file-${index}.cpp:1: trailing whitespace.`).join("\n");
+  assert.equal(textOf(stopped(long)).length, 8);
+  assert.equal(stopped(long).original, long);
+  assert.deepEqual(problemLines("<entry"), { lines: ["<entry"], cut: false });
+  assert.deepEqual(problemLines("x".repeat(300)), { lines: ["x".repeat(240) + "…"], cut: true });
+  assert.deepEqual(problemLines("Error: boom\n    at run (/a/b.mjs:1:2)"), { lines: ["Error: boom"], cut: true });
+});
+
+test("a short problem is its own headline, and a different summary stays visible", () => {
+  assert.equal(stopped("等待过期").conclusion, "等待过期");
+  assert.equal(stopped("等待过期").original, null);
+  const review = stopped("独立复核要求修改\n报告已保存", "fork 1.8 → 1.9 · green", "复核");
+  assert.equal(review.conclusion, "停在「复核」");
+  assert.equal(review.detail, "fork 1.8 → 1.9 · green");
+  assert.equal(stopped("看 https://example.com/pull/12").lines[0]?.[1]?.url, "https://example.com/pull/12");
+});
+
+test("a stop reads without the internal error name in front", () => {
+  assert.deepEqual(problemLines("FlowNeedsHuman:review 独立复核要求修改").lines, ["独立复核要求修改"]);
 });

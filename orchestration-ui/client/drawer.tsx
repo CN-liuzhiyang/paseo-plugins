@@ -363,7 +363,7 @@ function EndDrawer({ run, events, status, now, proc, staleMs }: DrawerProps) {
         </Text>
       ) : reason ? (
         // The sentence on top is the short one; this is the whole of it, for whoever has to act on it.
-        <Fold label="原因全文">
+        <Fold label="原因全文" initiallyOpen>
           <Block text={reason} />
         </Fold>
       ) : null}
@@ -396,16 +396,20 @@ function EndDrawer({ run, events, status, now, proc, staleMs }: DrawerProps) {
         </Fold>
       ) : null}
       {run.wake ? <Text style={ui.styles.small}>{wakeLine(run.wake)}</Text> : null}
-      {rawWake ? (
-        <Fold label="wake 原文">
-          <View style={ui.styles.row}><CopyButton label="复制全文" text={JSON.stringify(rawWake, null, 2)} /></View>
-          <Json value={rawWake} />
-        </Fold>
-      ) : null}
-      {raw ? (
-        <Fold label="run.end 原文">
-          <View style={ui.styles.row}><CopyButton label="复制全文" text={JSON.stringify(raw, null, 2)} /></View>
-          <Json value={raw} />
+      {rawWake || raw ? (
+        <Fold label="原始记录" hint="排查时才用">
+          {rawWake ? (
+            <Fold label="通知记录">
+              <View style={ui.styles.row}><CopyButton label="复制全文" text={JSON.stringify(rawWake, null, 2)} /></View>
+              <Json value={rawWake} />
+            </Fold>
+          ) : null}
+          {raw ? (
+            <Fold label="结束记录">
+              <View style={ui.styles.row}><CopyButton label="复制全文" text={JSON.stringify(raw, null, 2)} /></View>
+              <Json value={raw} />
+            </Fold>
+          ) : null}
         </Fold>
       ) : null}
     </View>

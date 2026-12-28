@@ -3,6 +3,7 @@ import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { stageOf, stateWord, STOPPED_WINDOW_MS } from "../shared/bar";
 import { fixingText } from "../shared/fixes";
 import type { queryRunsRpc, RunFilters, RunMember, RunRecord } from "../shared/rpc";
+import { problemLines } from "../shared/run-overview";
 import type { IndexedRun, RunScan } from "./runs";
 
 type Request = RpcInput<typeof queryRunsRpc>;
@@ -33,7 +34,9 @@ function resultOf(run: IndexedRun): string {
   if (run.status === "unreadable") return run.problem ?? "读不了";
   if (run.card?.gate) return run.card.gate.title;
   if (live(run) || run.status === "lost") return run.activity ?? run.hero?.title ?? stateWord(run);
-  return run.stop?.reason || run.error?.message || run.summary || run.affairLabel || run.inputLabel || run.flowName || stateWord(run);
+  const problem = run.stop?.reason || run.error?.message;
+  if (problem) return problemLines(problem).lines.join("；");
+  return run.summary || run.affairLabel || run.inputLabel || run.flowName || stateWord(run);
 }
 
 function listResult(run: IndexedRun): string {
