@@ -55,6 +55,10 @@ node runtime/orch.mjs run flows/probe.mjs --question "..."  # 跑
 都只是一条 warn 加 `summary: null`，结局不变——所以不必为它写防御代码，但也别在里面做事情，它是同步调用、
 不 await 的。committee 的写法可以照抄：收敛了说第几轮、结论是什么，没收敛说分歧是什么。
 
+会停下来等人、或一次处理多项的 flow，**要导出 `summarizeRun(events)`**（字段见 [EVENTS.md](EVENTS.md) 的「结果摘要」）：
+结论一句话，没办成的逐条列全（原文放 `detail`），办成的收进 `delivered`，要人定的写进 `next`。停止原因写成人能读的话，
+不拼命令的原始输出。没导出时页面只能从原文里挑几行可读的。
+
 `resume`（见「接着跑」）和 `wake: "problems"`（见「跑完叫醒」）也可选，只改变别人怎么对待运行。
 
 **`inputs` 用 step 的字段构造器写**（`text`/`count`/`flag`/`choice`/`list`/`group`），默认全字段必填；
