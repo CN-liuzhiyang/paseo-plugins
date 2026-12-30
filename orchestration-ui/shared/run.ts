@@ -410,6 +410,28 @@ function callFor(run: RunState, callId: string): CallState {
   return call;
 }
 
+const modelSources = new Map([
+  ["list", "本次清单"],
+  ["last", "上次解析"],
+  ["lineage", "续跑记录"],
+  ["legacy", "旧调用记录"],
+]);
+
+/** The event table can show the choice without folding it into run state. */
+export function modelResolutionLine(raw: Record<string, unknown>): string | null {
+  const tier = str(raw.tier);
+  const provider = str(raw.provider);
+  const source = modelSources.get(str(raw.source) ?? "");
+  if (!tier || !provider || !source) return null;
+  const thinking = str(raw.thinking);
+  const host = str(raw.host);
+  const previous = str(raw.previous);
+  const heldBack = str(raw.heldBack);
+  const origin = previous ? `（原 ${previous}）` : "";
+  const skipped = heldBack ? ` · ${heldBack} 缺少 ${thinking}` : "";
+  return `${tier}${thinking ? `（${thinking}）` : ""} → ${provider}${origin} · ${source}${host ? ` · ${host}` : ""}${skipped}`;
+}
+
 /** Fold one parsed line into the run. Anything not an object is a problem, not a crash. */
 export function applyEvent(run: RunState, raw: unknown): void {
   if (!isObj(raw)) {
@@ -654,6 +676,9 @@ export function applyEvent(run: RunState, raw: unknown): void {
       });
       return;
     }
+    case "model.resolved":
+      if (modelResolutionLine(raw) === null) problem(run, `第 ${seq ?? "?"} 条 model.resolved 缺少档位、模型或有效来源`);
+      return;
     case "workspace": {
       const workspaceId = str(raw.workspaceId);
       if (workspaceId === null) {

@@ -380,7 +380,17 @@ async function runClaimed(target, options, taken) {
   const priorModels = resumeOf === null ? undefined : () => (history ??= readModelHistory(dir, lineage, resumeOf, roster));
   const pendingModels = [];
   let recordModel = (entry) => { pendingModels.push(entry); };
-  const resolveModel = modelResolver({ dir, host, executor, history: priorModels, record: (entry) => recordModel(entry) });
+  const pendingModelWarnings = [];
+  const warnedModelFamilies = new Set();
+  let writeModelWarning = (message) => { pendingModelWarnings.push(message); };
+  const warnModel = (message, family) => {
+    if (family !== undefined) {
+      if (warnedModelFamilies.has(family)) return;
+      warnedModelFamilies.add(family);
+    }
+    writeModelWarning(message);
+  };
+  const resolveModel = modelResolver({ dir, host, executor, history: priorModels, record: (entry) => recordModel(entry), warn: warnModel });
   const resolvedRoster = await resolveRoster(roster, resolveModel);
   const grants = [...DEFAULT_GRANTS, ...f.grants];
   // A flow that can gate needs its carrier before the first spend: finding out
@@ -1749,6 +1759,8 @@ async function runClaimed(target, options, taken) {
     log.emit("model.resolved", { ...entry, previous });
   };
   recordModel = emitModel;
+  writeModelWarning = (message) => log.emit("log", { level: "warn", message });
+  for (const message of pendingModelWarnings) writeModelWarning(message);
   if (pendingModels.length > 0) await Promise.all(pendingModels.map(emitModel));
   if (journal.damaged.length > 0) {
     const where = journal.damaged.slice(0, 3).map((d) => d.line).join(", ");
@@ -1865,7 +1877,7 @@ async function runClaimed(target, options, taken) {
       caveat(`wake: the config could not be read, so no steward was looked for (${configError.message})`, null);
     }
   }
-  const resolveWakeModel = host ? modelResolver({ dir, executor: localExecutor, history: priorModels, record: emitModel }) : resolveModel;
+  const resolveWakeModel = host ? modelResolver({ dir, executor: localExecutor, history: priorModels, record: emitModel, warn: warnModel }) : resolveModel;
   const woken = await wakeAtEnd({
     run: {
       flow: f,

@@ -166,10 +166,10 @@ export function paseoExecutor({ host = null, cli = { runPaseo, runPaseoJson } } 
       await runJson(["archive", agentId], opts());
     },
 
-    // `provider ls --json` rows are { provider, status: "available" | ..., enabled: "Enabled" | "Disabled" }
-    // (cli/src/commands/provider/ls.ts). Plugin providers are listed with the rest.
     listModels: (family) => runJson(["provider", "models", family], { ...opts(), timeoutMs: 10_000 }),
 
+    // `provider ls --json` rows are { provider, status: "available" | ..., enabled: "Enabled" | "Disabled" }
+    // (cli/src/commands/provider/ls.ts). Plugin providers are listed with the rest.
     providerAvailable: async (family) => {
       const rows = (await runJson(["provider", "ls"], opts())) ?? [];
       return rows.some((row) => row.provider === family && row.status === "available" && row.enabled === "Enabled");

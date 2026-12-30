@@ -253,12 +253,12 @@ const describe = (error) => oneLine(`${error?.name ?? "Error"}: ${error?.message
  * Tell whoever should be told that a run ended, and add it to the account. Never throws: what went wrong is in the result.
  *
  * `run` is what run.start and run.end say: { flow ({ name, wake }), source, runId, lineage, affair, caller, notify ({ agent, via } | null),
- * outcome, reason, durationMs, usd, resume, events }. `executor` is the local daemon's. `stewards` is the config's.
+ * outcome, reason, durationMs, usd, resume, events }. `executor` and `resolveModel` use the local daemon. `stewards` is the config's.
  *
  * @returns {Promise<{ event: { to: string | null, via: string | null, ok: boolean | null, error: string | null, why: string | null,
  *   started: boolean, unseen: number, ledger: boolean }, text: string }>}
  */
-export async function wakeAtEnd({ run, dir, executor, roster, resolveModel = modelResolver({ dir, executor }), stewards, timeoutMs = WAKE_TIMEOUT_MS, scrub = (text) => text }) {
+export async function wakeAtEnd({ run, dir, executor, roster, resolveModel, stewards, timeoutMs = WAKE_TIMEOUT_MS, scrub = (text) => text }) {
   const event = { to: null, via: null, ok: null, error: null, why: null, started: false, unseen: 0, ledger: false };
   const target = stewardTarget(stewards, run.flow.name);
   let text = "";

@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { runIdProblem } from "./claim.mjs";
 import { eventsFile, readEvents } from "./events.mjs";
 import { matchesTier, modelResolutionEventFits, parseTier, resolveProvider } from "./models.mjs";
@@ -44,7 +45,7 @@ export function rememberModel(dir, { host, tier, thinking, provider, source }) {
   if (source !== "list") return null;
   const entry = { host, tier, thinking, provider };
   const file = rememberedFile(dir);
-  return withLock(`${file}.lock`, {}, () => {
+  return withLock(`${file}.lock`, {}, async () => {
     const models = readRemembered(file);
     const key = keyOf(entry);
     const previous = models.get(key)?.provider ?? null;
@@ -53,7 +54,16 @@ export function rememberModel(dir, { host, tier, thinking, provider, source }) {
     const next = `${file}.${randomUUID()}.tmp`;
     try {
       writeFileSync(next, JSON.stringify({ version: 1, models: [...models.values()] }, null, 2) + "\n", { flag: "wx" });
-      renameSync(next, file);
+      // Windows can refuse the replacement while another process is reading the old file.
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          renameSync(next, file);
+          break;
+        } catch (error) {
+          if (error.code !== "EPERM" || attempt === 5) throw error;
+          await delay(10 * 2 ** attempt);
+        }
+      }
     } finally {
       rmSync(next, { force: true });
     }
@@ -76,20 +86,22 @@ export function readModelHistory(dir, lineage, resumeOf, roster) {
     }
     const resolved = new Set();
     for (const event of events) {
-      if (event.kind === "model.resolved") {
-        if (!modelResolutionEventFits(event)) throw new Error(`cannot read the model resolution at seq ${event.seq} of ${id}`);
-        const key = keyOf(event);
-        pins.set(key, event.provider);
-        resolved.add(key);
-      } else if (event.kind === "call.start" && typeof event.role === "string" && Object.hasOwn(roster.roles, event.role)) {
-        const tier = roster.roles[event.role]?.provider;
-        if (matchesTier(event.provider, tier)) {
-          const key = keyOf({ host: start.host ?? null, tier, thinking: event.thinking ?? null });
-          if (resolved.has(key)) continue;
-          if (!legacy.has(key)) legacy.set(key, new Set());
-          legacy.get(key).add(event.provider);
-        }
-      }
+      if (event.kind !== "model.resolved") continue;
+      if (!modelResolutionEventFits(event)) throw new Error(`cannot read the model resolution at seq ${event.seq} of ${id}`);
+      const key = keyOf(event);
+      pins.set(key, event.provider);
+      resolved.add(key);
+    }
+    // Old call.start records cannot distinguish an explicit provider override from the role's own provider.
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index];
+      if (event.kind !== "call.start" || typeof event.role !== "string" || !Object.hasOwn(roster.roles, event.role)) continue;
+      const tier = roster.roles[event.role]?.provider;
+      if (!matchesTier(event.provider, tier)) continue;
+      const key = keyOf({ host: start.host ?? null, tier, thinking: event.thinking ?? null });
+      if (resolved.has(key)) continue;
+      if (!legacy.has(key)) legacy.set(key, new Set());
+      legacy.get(key).add(event.provider);
     }
     id = start.resumeOf ?? null;
   }
@@ -100,7 +112,7 @@ export function readModelHistory(dir, lineage, resumeOf, roster) {
  * One inventory request per family, and one resolution per tier/thinking pair.
  * Without a recorder the caller only reads the remembered file (for example orch check).
  */
-export function modelResolver({ dir, host = null, executor, history, record }) {
+export function modelResolver({ dir, host = null, executor, history, record, warn }) {
   const file = rememberedFile(dir);
   const lists = new Map();
   const resolutions = new Map();
@@ -119,11 +131,12 @@ export function modelResolver({ dir, host = null, executor, history, record }) {
     const prior = history?.();
     const inherited = prior?.pins.get(key);
     const old = prior?.legacy.get(key);
-    if (!inherited && old?.size > 1) {
-      throw new Error(`${tier}: conflicting models in older runs for thinking "${thinking}": ${[...old].join(", ")}`);
-    }
     const provider = inherited ?? old?.values().next().value;
     if (provider) {
+      if (!inherited && old.size > 1) {
+        const others = [...old].slice(1).join(", ");
+        warn?.(`${tier} (thinking ${thinking ?? "default"}): using ${provider} from the most recent legacy call. Other legacy calls used ${others}`);
+      }
       if (record) await record({ ...entry, provider, source: inherited ? "lineage" : "legacy", heldBack: null });
       return provider;
     }
@@ -138,6 +151,10 @@ export function modelResolver({ dir, host = null, executor, history, record }) {
     } catch (error) {
       if (!listError) throw error;
       throw new Error(`${error.message}: ${listError.message ?? listError}`, { cause: listError });
+    }
+    if (picked.source === "last") {
+      const why = listError?.message ?? listError ?? (models ? "empty model list" : "invalid model list");
+      warn?.(`could not read the model list for "${family}"${host ? ` on ${host}` : ""}. Using remembered models: ${why}`, family);
     }
     if (record) await record({ ...entry, ...picked });
     return picked.provider;

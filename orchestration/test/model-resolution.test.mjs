@@ -2,14 +2,18 @@ import "./hermetic.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import fs from "node:fs";
 import { readFile, readdir, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { checkEvents, readEvents } from "../runtime/events.mjs";
 import { paseoExecutor } from "../runtime/executor.mjs";
 import { checkFlow, define, flow, text } from "../runtime/flow.mjs";
 import { Journal } from "../runtime/journal.mjs";
+import { rememberModel } from "../runtime/model-resolution.mjs";
 import { gateCarrier } from "../runtime/orch.mjs";
 import { runFlow } from "../runtime/run.mjs";
 import { runStatus } from "../runtime/status.mjs";
@@ -38,6 +42,7 @@ const cacheFile = (dir) => path.join(dir, "model-resolutions.json");
 const cache = async (dir) => JSON.parse(await readFile(cacheFile(dir), "utf8"));
 const resolutions = (events) => events.filter((e) => e.kind === "model.resolved");
 const calls = (events) => events.filter((e) => e.kind === "call.start");
+const warnings = (events) => events.filter((e) => e.kind === "log" && e.level === "warn").map((e) => e.message);
 const carried = (first, prior = first) => ({ lineage: first.runId, resumeOf: prior.runId });
 
 function fake(listModels, options) {
@@ -115,14 +120,43 @@ test("legacy calls outside the current tier cannot pin it", async () => {
   assert.equal(resolutions(next.events)[0].source, "list");
 });
 
-test("conflicting legacy models fail before asking instead of redoing a paid step", async () => {
+test("legacy conflicts warn and use the last matching call in the nearest old run", async () => {
+  const dir = await logDir();
+  const first = await run(single, dir, offline, { roster: roster(role(OLD)) });
+  const mixed = make(async ($) => {
+    await ask($, { role: "worker", provider: OLD, thinking: "high" }, "An earlier call");
+    return ask($);
+  });
+  const next = await run(mixed, dir, offline, { ...carried(first.result), roster: roster(role(NEW)) });
+  const inspectRole = make(($) => $.ctx.role("worker").provider);
+  const resumed = await run(inspectRole, dir, offline, carried(first.result, next.result));
+  assert.equal(resumed.result.outcome, "done");
+  assert.equal(resumed.result.value, NEW);
+  assert.equal(resolutions(resumed.events)[0].source, "legacy");
+  assert.deepEqual(warnings(resumed.events), [
+    `${SOL} (thinking high): using ${NEW} from the most recent legacy call. Other legacy calls used ${OLD}`,
+  ]);
+
+  const later = await run(single, dir, offline, {
+    ...carried(first.result, resumed.result), roster: roster(role("codex/gpt-6.3-sol")),
+  });
+  const pinned = await run(inspectRole, dir, offline, carried(first.result, later.result));
+  assert.equal(pinned.result.value, NEW);
+  assert.equal(resolutions(pinned.events)[0].source, "lineage");
+  assert.deepEqual(warnings(pinned.events), []);
+});
+
+test("a legacy chain that upgraded from 6.1 to 6.2 reuses the completed 6.2 ask after switching to a tier", async () => {
   const dir = await logDir();
   const first = await run(single, dir, offline, { roster: roster(role(OLD)) });
   const next = await run(single, dir, offline, { ...carried(first.result), roster: roster(role(NEW)) });
-  const resumed = await run(single, dir, () => newList, carried(first.result, next.result));
-  assert.equal(resumed.result.outcome, "failed");
-  assert.match(resumed.result.error.message, /conflicting models in older runs/);
+  assert.equal(next.executor.requests.length, 1);
+  const resumed = await run(single, dir, () => [...newList, row("gpt-6.3-sol", "high")], carried(first.result, next.result));
+  assert.equal(resumed.result.outcome, "done");
+  assert.deepEqual(resumed.result.value, { answer: NEW });
   assert.equal(resumed.executor.requests.length, 0);
+  assert.deepEqual(resumed.lists, []);
+  assert.equal(calls(resumed.events)[0].reused.runId, next.result.runId);
 });
 
 test("a call-site tier is carried through an ancestor that did not ask, including a fresh again", async () => {
@@ -220,6 +254,20 @@ test("a failed or empty list uses the remembered model even across lines, and a 
   }
 });
 
+test("a list fallback warns once per family and keeps the original inventory error", async () => {
+  const dir = await logDir();
+  const roles = roster(role(SOL), { careful: role(SOL, "medium"), other: role(SONNET) });
+  const target = make(async ($) => Promise.all([ask($), ask($, { role: "careful" }), ask($, { role: "other" })]));
+  await run(target, dir, (family) => family === "codex" ? newList : sonnet, { roster: roles });
+  const failure = "daemon unreachable\nError detail from CLI";
+  const fallback = await run(target, dir, () => { throw new Error(failure); }, { roster: roles });
+  assert.deepEqual(fallback.result.value, [{ answer: NEW }, { answer: OLD }, { answer: "claude/claude-sonnet-5-6" }]);
+  assert.equal(resolutions(fallback.events).filter((event) => event.source === "last").length, 3);
+  const lines = warnings(fallback.events).sort();
+  assert.deepEqual(lines, ["claude", "codex"].map((family) =>
+    `could not read the model list for "${family}". Using remembered models: ${failure}`));
+});
+
 test("thinking levels pin different models, and holding back is in live status and the end record", async () => {
   const dir = await logDir();
   const entered = Promise.withResolvers();
@@ -256,6 +304,47 @@ test("parallel processes merge remembered entries into a complete JSON file", as
   const hosts = Array.from({ length: 8 }, (_, index) => `host-${index}`);
   await Promise.all(hosts.map((host) => execute(process.execPath, ["--input-type=module", "-e", writer, dir, host])));
   assert.deepEqual((await cache(dir)).models.map((entry) => entry.host).sort(), hosts);
+  assert.deepEqual(await readdir(dir), ["model-resolutions.json"]);
+});
+
+test("readers see complete remembered entries while a writer retries EPERM", { timeout: 3_000 }, async (t) => {
+  const dir = await logDir();
+  const storeModel = (provider) => rememberModel(dir, { host: null, tier: SOL, thinking: "high", provider, source: "list" });
+  await storeModel(OLD);
+  const original = fs.renameSync;
+  let attempts = 0;
+  const rename = t.mock.method(fs, "renameSync", (from, to) => {
+    if (++attempts === 1) {
+      assert.equal(JSON.parse(fs.readFileSync(to, "utf8")).models[0].provider, OLD);
+      throw Object.assign(new Error("Windows reader has the file open"), { code: "EPERM" });
+    }
+    return original(from, to);
+  });
+  syncBuiltinESMExports();
+  let reading = true;
+  let reads = 0;
+  const reader = (async () => {
+    while (reading) {
+      const state = await cache(dir);
+      assert.equal(state.version, 1);
+      assert.equal(state.models.length, 1);
+      assert.ok([OLD, NEW].includes(state.models[0].provider));
+      reads += 1;
+      await delay(8);
+    }
+  })();
+  void reader.catch(() => {});
+  try {
+    for (const provider of [NEW, OLD, NEW, OLD, NEW]) await storeModel(provider);
+  } finally {
+    reading = false;
+    rename.mock.restore();
+    syncBuiltinESMExports();
+    await reader;
+  }
+  assert.ok(attempts > 5);
+  assert.ok(reads > 1);
+  assert.equal((await cache(dir)).models[0].provider, NEW);
   assert.deepEqual(await readdir(dir), ["model-resolutions.json"]);
 });
 
