@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { runFlow, RunRefused } from "../runtime/run.mjs";
 import { flow, define, text, count, flag, list, choice, checkFlow, scanSource } from "../runtime/flow.mjs";
 import { readEvents, checkEvents } from "../runtime/events.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { fenceFor } from "../runtime/fences.mjs";
 import { parseRunArgs } from "../runtime/orch.mjs";
 import { parseConfig } from "../runtime/config.mjs";
@@ -33,7 +33,7 @@ let logDir;
 
 before(async () => {
   // Shipped roles only: a private rolesDirs entry must not change what these test.
-  roster = await loadRoster([ROLES_DIR]);
+  roster = await fixtureRoster();
   logDir = await tempDir("orch-test-");
 });
 

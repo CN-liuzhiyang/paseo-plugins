@@ -86,6 +86,7 @@
 `phase`（`{ id, title }`，当前还开着的最后一个阶段，没有开着的取最近开过的）；`asking`（还没交卷的 `ask`：`{ callId, name, title, agentId }`）；
 `gates`（每个人闸：`state` 是 `waiting`、`allowed`、`denied`、`expired`、`mismatch`、`error`，加 `askedAt`、`decidedAt`、`agentId`（载体 agent，卡片挂在它上面）、`reason`）；
 `costUsd`（结束了取 `run.end.cost.totalUsd`，没结束是已结束的调用之和，一个都没有为 null）；`summary`、`stop`、`error`、`resume`（同 `run.end`，没结束时 `resume` 取最后一行 `resume` 事件）。
+有换代或因 thinking 保留旧版时，`modelChanges` 是按 `model.resolved` 生成的说明，每项一行。
 没有事件文件时这些都是 null、空数组，`state` 照样给。
 
 `resume` 非空时含 `{ flow, input, from, spends, print }`；`print` 来自 `pointPrint`，覆盖实际要启动的流程和输入。
@@ -165,6 +166,25 @@ workspace（每个目录一个）。第一次要起 agent 的调用要用某个�
 - 每个目录最多一条，在用到它的第一个 `call.start` 之前。没有 `affair`、身份认不出、跨机（`--host`）、或者找/建失败时
   **没有这条**；后三种会有一条 `caveat`（`affair: ...`），调用照老办法起 agent，运行不因此失败。
 - 之前的文件没有这个事件，读者忽略不认识的 `kind`（见"演进规则"）。
+
+### `model.resolved`
+
+同一运行每个主机、档位、thinking 的组合首次解析成功时记录一行。角色解析的记录在 `run.start` 后、流程执行前写入，
+调用点才遇到的档位则在相关 `call.start` 前写入。事件格式仍为 v1。
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `host` | string \| null | 解析时用的执行主机名。本机为 null |
+| `tier` | string | 原档位写法，如 `codex/sol@latest`，包含中转前缀 |
+| `thinking` | string \| null | 参与解析与锁定的 thinking 档 |
+| `provider` | string | 实际选定的全名 |
+| `source` | `"list"` \| `"last"` \| `"lineage"` \| `"legacy"` | 来自执行主机清单、上次结果、续跑链的解析事件或旧日志的 `call.start` |
+| `previous` | string \| null | 选定新版本时，此组合上次从清单选定的全名 |
+| `heldBack` | string \| null | 缺少所需 thinking、因而跳过的最新版 |
+
+`<logDir>/model-resolutions.json` 的结构是 `{ version: 1, models: [{ host, tier, thinking, provider }] }`。
+这个文件记录每个 `(host, tier, thinking)` 上次从清单选定的全名。运行器加锁合并，再原子替换文件。
+续跑沿用的模型不写回。同一档位的 `tier` 字段包含 family 和中转前缀。
 
 ### 命令行拒绝（没有开始运行）
 
@@ -462,6 +482,7 @@ flow 调 `$.resumeWith(...)` 一次写一行（后加的事件，2026-10-31）�
 | `outcome` | `"done"` \| `"stopped"` \| `"failed"` \| `"timeout"` | `done`：flow 返回了；`stopped`：flow 调过 `$.stop`（以第一次为准；之后 flow 就算接住了它、返回了、或抛了别的错，结局也是 `stopped`），或者 `$.ask` 的 `CheckFailed`（答案打回用完仍不过）没有被 flow 接住，`stop.reason` 是 `<step>：核对 N 轮还不过：<第一条问题>`，`value` 为 null；`failed`：抛错；`timeout`：超出运行总时限 |
 | `value` | any | `done` / `stopped` 时 flow 给出的结果 |
 | `summary` | string \| null | 给人看的一句话结论，来自 flow 的 `summarize(value, { outcome })`（`value` 就是本行的 `value`）。只在 `done` / `stopped` 时调用；flow 没声明 `summarize`、结局是 `failed` / `timeout`、它抛错（这时前面有一条 `log` warn 说原因）或返回的不是非空字符串时为 null。超过 200 字符（按 Unicode 码点算）截断并加 `…`。它出错不影响结局。运行时写的每条 `run.end` 都有这个字段；之前写的文件没有，读者按 null 处理 |
+| `modelChanges` | string[]（可选） | 模型换代或因 thinking 保留旧版的说明，每项一行 |
 | `stop` | `{ reason, phase, kind, step, title }` \| null | 仅 `stopped`。`reason` 是给人看的一句话，**读者不要靠它的措辞认原因，认 `kind`**：`flow`：流程自己调了 `$.stop`（`step` 为 null）；`check`：`$.ask` 的答案打回用完仍不过，没被流程接住（`step` 是被问的 step 名，`reason` 是「`<step>`：核对 N 轮还不过：…」）；`unknown`：一个撤不回的 `$.step` 开始过、不知道做没做，又没有 `probe` 能查出来（`step` 是那一步的名字，`value` 是 `{ step, unknown: true }`；用 `orch.mjs settle` 了结）。`kind`、`step` 是后加的（2026-10-31），旧文件没有，读者按 null 处理、退回认 `reason` |
 | `error` | `{ name, message }` \| null | 仅 `failed` / `timeout` |
 | `durationMs` | number | |
@@ -472,7 +493,8 @@ flow 调 `$.resumeWith(...)` 一次写一行（后加的事件，2026-10-31）�
 ## 结果摘要
 
 流程模块可额外导出 `summarizeRun(events)`，从同一次运行已写完的事件（含首尾）返回 JSON 对象或 `null`。函数可异步，按旧字段兼容，只根据事件计算，不执行流程或查询现况。
-`orch.mjs summary <runId> [--log-dir <dir>]` 输出 `{ summary }`。按运行记录的流程名在 `flows/` 和配置的 `flowsDirs` 里找模块，有记录来源时核对文件。缺日志、未结束、模块不可用、无导出或抛错时返回 `null`。事件格式照旧。
+`orch.mjs summary <runId> [--log-dir <dir>]` 输出 `{ summary }`，有换代或因 thinking 保留旧版时也输出 `modelChanges`。
+按运行记录的流程名在 `flows/` 和配置的 `flowsDirs` 里找模块，有记录来源时核对文件。缺日志、未结束、模块不可用、无导出或抛错时，`summary` 为 `null`。
 
 - 必填 `conclusion` 是一句结论。可选 `contextLabel`、`contextTitle`、`statusDetail` 是运行标识、标题和补充状态。
 - `unfinished` 是事项数组，`delivered` 是 `{ title, items, sourceSeq? }`。事项形如 `{ label, path?, added?, removed?, detail?, sourceSeq? }`，`detail` 为纯文本，`sourceSeq` 指向本运行的来源事件。

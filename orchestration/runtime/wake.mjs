@@ -18,6 +18,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { bindRole, composePrompt } from "./roster.mjs";
+import { modelResolver, readModelHistory, resolveBound } from "./model-resolution.mjs";
 import { affairKey, cutTitle, ensureWorkspace, normalizeDir, samePath, withLock } from "./workspaces.mjs";
 import { eventsFile, readEvents } from "./events.mjs";
 import { readRunState } from "./state.mjs";
@@ -186,7 +187,7 @@ async function recordedSteward(file, executor) {
  * The steward session for `target`, started if there is none: { agentId, started } -- `started` when it was made just now, with `message` as its
  * first one -- or { none } saying why there is nobody. Throws what the daemon throws.
  */
-async function findSteward({ target, executor, roster, dir, runId, message }) {
+async function findSteward({ target, executor, roster, resolveModel, dir, runId, message }) {
   const { spec, label } = target;
   if (spec.agent) {
     try {
@@ -213,7 +214,8 @@ async function findSteward({ target, executor, roster, dir, runId, message }) {
     if (found.length > 0) return { agentId: found[0].id, started: false, several: found.length > 1 };
     const recorded = await recordedSteward(stewardFile(dir, label, cwd, "json"), executor);
     if (recorded) return { agentId: recorded, started: false };
-    const bound = bindRole(roster, { role: spec.role ?? "steward" });
+    let bound = resolveBound(bindRole(roster, { role: spec.role ?? "steward" }), resolveModel);
+    if (bound instanceof Promise) bound = await bound;
     const prompt = composePrompt(bound, `${stewardIntro({ guide: spec.guide ?? [], ledger: ledgerFile(dir) })}\n\n${message}`);
     const spawned = await executor.spawn({
       provider: bound.provider,
@@ -251,12 +253,12 @@ const describe = (error) => oneLine(`${error?.name ?? "Error"}: ${error?.message
  * Tell whoever should be told that a run ended, and add it to the account. Never throws: what went wrong is in the result.
  *
  * `run` is what run.start and run.end say: { flow ({ name, wake }), source, runId, lineage, affair, caller, notify ({ agent, via } | null),
- * outcome, reason, durationMs, usd, resume, events }. `executor` is the local daemon's. `stewards` is the config's.
+ * outcome, reason, durationMs, usd, resume, events }. `executor` and `resolveModel` use the local daemon. `stewards` is the config's.
  *
  * @returns {Promise<{ event: { to: string | null, via: string | null, ok: boolean | null, error: string | null, why: string | null,
  *   started: boolean, unseen: number, ledger: boolean }, text: string }>}
  */
-export async function wakeAtEnd({ run, dir, executor, roster, stewards, timeoutMs = WAKE_TIMEOUT_MS, scrub = (text) => text }) {
+export async function wakeAtEnd({ run, dir, executor, roster, resolveModel, stewards, timeoutMs = WAKE_TIMEOUT_MS, scrub = (text) => text }) {
   const event = { to: null, via: null, ok: null, error: null, why: null, started: false, unseen: 0, ledger: false };
   const target = stewardTarget(stewards, run.flow.name);
   let text = "";
@@ -303,7 +305,7 @@ export async function wakeAtEnd({ run, dir, executor, roster, stewards, timeoutM
     else if (!target) event.why = `no steward is configured for flow "${run.flow.name}" (stewards in config.json: its name, or *)`;
     else if (run.flow.wake === "problems" && run.outcome === "done") event.why = 'the flow says its steward hears only of runs that did not come to done (wake: "problems")';
     else {
-      const found = await within(timeoutMs, findSteward({ target, executor, roster, dir, runId: run.runId, message: text }));
+      const found = await within(timeoutMs, findSteward({ target, executor, roster, resolveModel, dir, runId: run.runId, message: text }));
       if (found.none) event.why = found.none;
       else {
         event.to = found.agentId;
@@ -408,7 +410,9 @@ export async function wakeLost({ dir, executor, roster, stewards, dryRun = false
       done.push({ runId, flow: flow.name, to: run.notify?.agent ?? null, via: run.notify?.via ?? (run.caller || !target ? null : "steward"), ok: null, why: "dry run", error: null });
       continue;
     }
-    const { event } = await wakeAtEnd({ run, dir, executor, roster, stewards, timeoutMs, scrub });
+    let history;
+    const resolveModel = modelResolver({ dir, executor, history: () => (history ??= readModelHistory(dir, run.lineage, runId, roster)) });
+    const { event } = await wakeAtEnd({ run, dir, executor, roster, resolveModel, stewards, timeoutMs, scrub });
     // The account is the only thing that remembers a lost run was told of; one the steward is not configured for would be looked at again
     // every time, so it is entered too.
     if (!event.ledger) {

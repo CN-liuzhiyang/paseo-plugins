@@ -14,7 +14,7 @@ import { runFlow, SUMMARY_LIMIT } from "../runtime/run.mjs";
 import { printable } from "../runtime/orch.mjs";
 import { flow } from "../runtime/flow.mjs";
 import { readEvents, checkEvents, EventLog } from "../runtime/events.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { requestApproval, prepareGate, inputProblem, INPUT_REDACTED } from "../runtime/gate.mjs";
 import { fakeExecutor, carryAs } from "./fake-executor.mjs";
 import { tempDir } from "./temp.mjs";
@@ -24,7 +24,7 @@ let logDir;
 const CODE = "483921";
 
 before(async () => {
-  roster = await loadRoster([ROLES_DIR]);
+  roster = await fixtureRoster();
   logDir = await tempDir("orch-input-test-");
 });
 

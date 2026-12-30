@@ -19,6 +19,7 @@ import { flushWork, refreshWork } from "./lib/workdir-git.mjs";
 import { modeOf } from "./lib/mode.mjs";
 import { budgetQuestion } from "./lib/drive.mjs";
 import { dispatchCosts } from "./lib/dispatch.mjs";
+import { followModels } from "./lib/model-notices.mjs";
 
 // The plugin's one loop: when an affair's log changes (or every minute, or at start) look at that affair and make the
 // world agree with it -- its chat exists, the sidebar title is right, the chat shows what the log
@@ -217,6 +218,26 @@ export function createEngine(deps: EngineDeps) {
     const min = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
     return at < min(from) || at >= min(to);
   }
+
+  async function checkPolicy(extra: ReturnType<typeof policyProblems> = []) {
+    if (!deps.checkSetup) return;
+    const problems = [...policyProblems(ctx.policy), ...extra];
+    for (const p of problems) log(`policy.json: ${p.key}: ${p.text}`);
+    await ops.setupCard(ctx, problems).catch((error: unknown) => log(`could not say what is missing from policy.json: ${(error as Error).message}`));
+  }
+
+  const modelFollow = followModels(ctx, {
+    deliver: deps.deliver,
+    quiet: () => quietNow("personal"),
+    log,
+    refreshed: async () => {
+      await checkPolicy(ctx.models.problems());
+      for (const id of listIds(ctx.root)) {
+        if (stopped) return;
+        await ops.refreshPlanModel(ctx, id).catch((error: unknown) => log(`${id}: the plan's model was not checked: ${(error as Error).message}`));
+      }
+    },
+  });
 
   function pushedToday(): number {
     const since = dayStart(ctx.now(), ctx.policy.tz, ctx.policy.limits.dayStartHour);
@@ -448,12 +469,8 @@ export function createEngine(deps: EngineDeps) {
     } catch (error) {
       log(`the 事项 project could not be made: ${(error as Error).message}`);
     }
-    if (deps.checkSetup) {
-      const problems = policyProblems(ctx.policy);
-      for (const p of problems) log(`policy.json: ${p.key}: ${p.text}`);
-      // On a card, not only in the log: whoever opens the 事项 project sees what is missing.
-      await ops.setupCard(ctx, problems).catch((error: unknown) => log(`could not say what is missing from policy.json: ${(error as Error).message}`));
-    }
+    if (ctx.models.enabled) modelFollow.start();
+    else await checkPolicy();
     await catchUp().catch((error: unknown) => log(`catch-up failed: ${(error as Error).message}`));
     await scanAll();
     try {
@@ -489,6 +506,7 @@ export function createEngine(deps: EngineDeps) {
     lookWork.clear();
     await Promise.all(queues.values());
     await saving;
+    await modelFollow.stop();
     await chats?.stop();
   }
 

@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import type { PaseoAgentListOptions } from "@getpaseo/client";
 import path from "node:path";
-import { chatCreateOptions, chatPrompt, noticeFor, renewAsked, renewHint, rotationReason } from "./lib/chat.mjs";
+import { resolvedChatCreateOptions, chatPrompt, noticeFor, renewAsked, renewHint, rotationReason } from "./lib/chat.mjs";
 import { affairDir, isOpen } from "./lib/log.mjs";
 import * as ops from "./lib/ops.mjs";
 import { handoffTurns } from "./lib/history.mjs";
@@ -263,7 +263,7 @@ export function createChats(deps: ChatDeps) {
       }
     }
     const ws = paseo.workspaces.ref(s.workspaceId);
-    const made = await ws.agents.create(chatCreateOptions(ctx, s));
+    const made = await ws.agents.create(await resolvedChatCreateOptions(ctx, s));
     deps.write(id, [...(handoff ? [handoff] : []), { kind: "chat", agentId: made.id, why }]);
     checked.add(made.id);
     const text = noticeFor(why, s.title);

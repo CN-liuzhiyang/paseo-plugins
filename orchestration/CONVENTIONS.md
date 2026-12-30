@@ -510,7 +510,7 @@ description: Root-cause analysis, design, planning. Reads a lot before concludin
 
 | 键 | 必填 | 含义 |
 |---|---|---|
-| `provider` | 是 | `<family>/<model>`，即 `paseo run --provider` 的写法。只写 family 会被拒——那等于"Paseo 今天默认用哪个模型就用哪个"。family 必须在栅栏表里 |
+| `provider` | 是 | 固定模型写 `<family>/<model>`，自动跟代写 `<family>/<tier>@latest`。family 必须在栅栏表里 |
 | `description` | 是 | 什么时候选这个角色。给人和给写编排的 agent 看 |
 | `thinking` | 否 | thinking 档位 id。**id 按模型不同**，由 smoke 对照 `provider models` 校验 |
 
@@ -551,6 +551,18 @@ schema 待在一起（R1）。现在的角色正文都是空的，因为它们�
 | 显式 `thinking` | 永远优先 |
 
 `role: ""` 按未知角色报错，不会被当成"没写"。
+
+**自动跟代**可写在角色里，也可传给 `$.ask` 或 `$.again` 的 `provider`。例如 `claude/sonnet@latest`、`codex/sol@latest`
+和 `pi/crs-codex/sol@latest`。运行时从执行主机的模型清单挑同档、有所需 thinking 的最新版本。每家每次运行最多查一次。
+角色在启动时解析，解析失败在使用角色时抛出。声明 `gate:deny` 的流程会在启动前检查人闸载体。
+
+同一条续跑链按主机、档位和 thinking 锁定全名。续跑优先沿用这条链的 `model.resolved`，老日志按角色从 `call.start` 恢复
+匹配的同档、同 thinking 模型。见过多个旧模型时，取最近一次运行里最后一个匹配的模型，并在日志里列出选中的模型和其他旧模型。
+清单读不到时用该主机上次从清单解析的全名，并记下清单错误。首次无法解析时使用该档位会报错。实际调用、`$.ctx.role` 和步骤指纹都使用全名。
+
+`orch.mjs models [<档位>#<thinking> ...]` 检查花名册里的档位和额外给定的档位。可以省略 `#<thinking>`。
+它只读模型清单并刷新已有的模型记忆文件，不起流程。JSON 的 `models` 数组逐项给出模型、来源或错误，事项插件据此解析角色、刷新定时看一眼，
+并在有模型变化时合并推送。
 
 **换模型的流程**：改 `provider` → 看一眼 `thinking` 是否还合适（换模型会换默认档）→
 跑 `node runtime/smoke.mjs`（校验模型 id、thinking id 都还存在，每个角色都有栅栏）。

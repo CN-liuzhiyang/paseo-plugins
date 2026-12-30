@@ -11,7 +11,7 @@ import { sizeWarnings } from "./workdir-git.mjs";
 import { read } from "./log.mjs";
 
 // `affair doctor`: everything the plugin and the commands need from the machine, one line each, ✓ or ✗ with what to do.
-// Nothing here changes anything.
+// It checks configuration and refreshes the local model catalogue without starting work.
 
 const HERE = (() => {
   try {
@@ -42,9 +42,11 @@ export async function doctor(ctx) {
     for (const flag of s.flags.filter((f) => f.what === "work-git" && f.seq > synced)) add(false, `${id} 文档推送`, flag.detail);
   }
 
-  const problems = policyProblems(policy);
+  await ctx.models.refresh();
+  const problems = [...policyProblems(policy), ...ctx.models.problems()];
   if (problems.length === 0) add(true, "policy.json", "必填的都有，路径都在");
   for (const p of problems) add(false, `policy.json：${p.key}`, p.text);
+  for (const warning of ctx.models.warnings()) add(false, "模型清单", warning);
 
   const node = runs("node");
   add(Boolean(node), "node 在 PATH 上", node ?? "找不到 node：插件进程和看一眼的会话都要用它跑 affair 命令");

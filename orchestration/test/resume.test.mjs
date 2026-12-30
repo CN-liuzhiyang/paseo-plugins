@@ -25,7 +25,7 @@ import { readRunState } from "../runtime/state.mjs";
 import { runStatus } from "../runtime/status.mjs";
 import { pointPrint, pointProblems } from "../runtime/resume-point.mjs";
 import { parseResumeArgs, resumeRun } from "../runtime/orch.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { fakeExecutor } from "./fake-executor.mjs";
 
 const run = promisify(execFile);
@@ -60,7 +60,7 @@ process.env.ORCH_CONFIG = CONFIG;
 
 let roster;
 before(async () => {
-  roster = await loadRoster([ROLES_DIR]);
+  roster = await fixtureRoster();
 });
 // Everything above and below lives in BASE, and nothing outside it.
 after(() => rm(BASE, { recursive: true, force: true }));

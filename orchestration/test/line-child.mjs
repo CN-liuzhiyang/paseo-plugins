@@ -6,7 +6,7 @@ import { appendFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { runFlow } from "../runtime/run.mjs";
 import { flow } from "../runtime/flow.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 
 const [logDir, lineage, runId, dir] = process.argv.slice(2);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -29,5 +29,5 @@ await runFlow(
         { once: true },
       ),
   }),
-  { logDir, lineage, resumeOf: lineage, runId, roster: await loadRoster([ROLES_DIR]), executor: {}, caller: null },
+  { logDir, lineage, resumeOf: lineage, runId, roster: await fixtureRoster(), executor: {}, caller: null },
 );

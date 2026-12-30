@@ -14,7 +14,7 @@ import { runFlow } from "../runtime/run.mjs";
 import { flow } from "../runtime/flow.mjs";
 import { readEvents } from "../runtime/events.mjs";
 import { Journal, fingerprint, journalFile } from "../runtime/journal.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { settleRun } from "../runtime/orch.mjs";
 import { fakeExecutor } from "./fake-executor.mjs";
 import { tempDir } from "./temp.mjs";
@@ -23,7 +23,7 @@ const CHILD = path.join(path.dirname(fileURLToPath(import.meta.url)), "tail-chil
 
 let roster;
 before(async () => {
-  roster = await loadRoster([ROLES_DIR]);
+  roster = await fixtureRoster();
 });
 
 const carry = (target, logDir, line, extra = {}) =>

@@ -9,6 +9,7 @@ import {
   costSoFar,
   foldEvents,
   gateVerdict,
+  modelResolutionLine,
   parseDuration,
   phaseStatus,
   runStatus,
@@ -95,6 +96,23 @@ test("advisor: failed call and failed phase", () => {
     run.logs.map((log) => log.level),
     ["warn", "error"],
   );
+});
+
+test("model resolution is a known event and has a readable description", () => {
+  const event = {
+    v: 1, ts: "2026-12-30T00:00:00Z", seq: 0, kind: "model.resolved",
+    tier: "codex/sol@latest", host: "remote", thinking: "high", provider: "codex/gpt-6.2-sol",
+    source: "list", previous: "codex/gpt-6.1-sol", heldBack: "codex/gpt-6.3-sol",
+  };
+  const run = foldEvents([event]);
+  assert.deepEqual(run.unknownKinds, {});
+  assert.deepEqual(run.problems, []);
+  assert.equal(
+    modelResolutionLine(event),
+    "codex/sol@latest（high） → codex/gpt-6.2-sol（原 codex/gpt-6.1-sol） · 本次清单 · remote · codex/gpt-6.3-sol 缺少 high",
+  );
+  const malformed = foldEvents([{ ...event, provider: null }]);
+  assert.match(malformed.problems[0] ?? "", /model\.resolved/);
 });
 
 test("unfinished: concurrent phases, unknown kinds and fields are ignored", () => {

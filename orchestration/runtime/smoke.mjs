@@ -12,6 +12,8 @@
 
 import { runPaseo, runPaseoJson } from "./paseo-cli.mjs";
 import { loadRoster, parseRole, bindRole, ROLES_DIR } from "./roster.mjs";
+import { resolveProvider } from "./models.mjs";
+import { paseoExecutor } from "./executor.mjs";
 import { parseConfig } from "./config.mjs";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
@@ -172,28 +174,38 @@ check(`roles: binding refuses ${Object.keys(bindRefusals).length} ambiguous call
 const roster = await loadRoster();
 const wanted = new Map();
 for (const [name, entry] of Object.entries(roster.roles)) {
-  const [family, ...rest] = entry.provider.split("/");
+  const family = entry.provider.split("/")[0];
   if (!wanted.has(family)) wanted.set(family, []);
-  wanted.get(family).push({ name, id: rest.join("/"), thinking: entry.thinking });
+  wanted.get(family).push({ name, ...entry });
 }
 
-for (const [family, entries] of wanted) {
-  const available = await runPaseoJson(["provider", "models", family]).catch(() => null);
+const executor = paseoExecutor();
+const resolvedRoles = {};
+const checks = await Promise.all([...wanted].map(async ([family, entries]) => {
+  const available = await executor.listModels(family).catch(() => null);
   if (!available) {
-    check(`roles: provider "${family}" reachable`, false, "could not list models");
-    continue;
+    return [`roles: provider "${family}" reachable`, false, "could not list models"];
   }
   const models = new Map(available.map((m) => [m.id, m]));
-  const problems = entries.flatMap((e) => {
-    const model = models.get(e.id);
-    if (!model) return [`${e.name}: no model ${e.id}`];
-    if (e.thinking && !(model.thinkingOptionIds ?? []).includes(e.thinking)) {
-      return [`${e.name}: ${e.id} has no thinking "${e.thinking}" (has ${(model.thinkingOptionIds ?? []).join(",") || "none"})`];
+  const problems = [];
+  const choices = [];
+  for (const { name, ...entry } of entries) {
+    try {
+      const { provider, heldBack } = resolveProvider(entry.provider, { models: available, thinking: entry.thinking });
+      const model = models.get(provider.slice(family.length + 1));
+      if (!model) throw new Error(`no model ${provider}`);
+      if (entry.thinking && !(model.thinkingOptionIds ?? []).includes(entry.thinking)) {
+        throw new Error(`${provider} has no thinking "${entry.thinking}" (has ${(model.thinkingOptionIds ?? []).join(",") || "none"})`);
+      }
+      resolvedRoles[name] = { ...entry, provider };
+      choices.push(`${name} → ${provider}${heldBack ? ` (thinking unavailable on ${heldBack})` : ""}`);
+    } catch (error) {
+      problems.push(`${name}: ${error.message}`);
     }
-    return [];
-  });
-  check(`roles: ${family} models and thinking ids exist`, problems.length === 0, problems.join("; ") || `${entries.length} checked`);
-}
+  }
+  return [`roles: ${family} models and thinking ids exist`, problems.length === 0, [...choices, ...problems].join("; ")];
+}));
+for (const result of checks) check(...result);
 
 const unknownMembers = Object.entries(COMMITTEES).flatMap(([name, members]) =>
   members.filter((m) => !roster.roles[m]).map((m) => `${name}:${m}`),
@@ -204,17 +216,17 @@ check("roles: committees name real roles", unknownMembers.length === 0, unknownM
 // ask-human one. A role without one is refused at its first call, which is
 // free, but finding out here is freer.
 // The gate's carrier runs no steps; it is checked for ask-human below.
-const unfenced = Object.entries(roster.roles).filter(([name]) => name !== "gate").flatMap(([name, entry]) =>
+const unfenced = Object.entries(resolvedRoles).filter(([name]) => name !== "gate").flatMap(([name, entry]) =>
   ["none", "workspace"].filter((level) => throws(() => fenceFor(entry.provider, level))).map((level) => `${name}:${level}`),
 );
 check("fences: every role can run a none and a workspace step", unfenced.length === 0, unfenced.join(", "));
-check("fences: the gate's carrier (role gate) can ask a person", !throws(() => fenceFor(roster.roles.gate.provider, "ask-human")));
+check("fences: the gate's carrier (role gate) can ask a person", !throws(() => fenceFor(resolvedRoles.gate.provider, "ask-human")));
 
 // --- Flows -------------------------------------------------------------
 
 {
   const name = "committee";
-  const checked = await checkFlow(path.join(FLOWS, `${name}.mjs`), { roster });
+  const checked = await checkFlow(path.join(FLOWS, `${name}.mjs`), { roster: { ...roster, roles: resolvedRoles } });
   check(`flows: ${name} passes check`, checked.ok && checked.warnings.length === 0, [...checked.problems, ...checked.warnings].join("; "));
 }
 

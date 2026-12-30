@@ -1,6 +1,7 @@
 import { json } from "./paseo.mjs";
 import { cronOf, parseLocal } from "./time.mjs";
 import { modeOf } from "./mode.mjs";
+import { isTier } from "./models.mjs";
 
 // One Paseo schedule per affair, named affair:<id>, running in the affair's own workspace and delivering each finished
 // run to this plugin. The log decides when it looks next; the schedule is made to agree with it (sync).
@@ -23,8 +24,8 @@ export function roleOf(policy, name) {
 
 const idOf = (made) => made.id ?? made.scheduleId;
 
-export async function create(run, { id, policy, workspaceId, atMs, command, role }) {
-  const r = roleOf(policy, role);
+export async function create({ run, policy, models }, { id, workspaceId, atMs, command, role = undefined }) {
+  const r = await models.pick(roleOf(policy, role));
   const made = await json(run, [
     "schedule", "create", promptOf(id, command),
     "--cron", cronOf(atMs, policy.tz), "--timezone", policy.tz, "--name", nameOf(id),
@@ -40,17 +41,40 @@ export const resume = (run, scheduleId) => json(run, ["schedule", "resume", sche
 // run-once does not return until the look has ended; it is started, and its failure within a few seconds is heard.
 export const runOnce = (run, scheduleId) => json(run, ["schedule", "run-once", scheduleId], { detachAfterMs: 5000 });
 export const remove = (run, scheduleId) => json(run, ["schedule", "delete", scheduleId]);
-export function changeRole(run, scheduleId, policy, name) {
-  const role = roleOf(policy, name);
-  return json(run, ["schedule", "update", scheduleId, "--provider", role.provider, ...(role.thinking ? ["--thinking", role.thinking] : []), ...(role.mode ? ["--mode", role.mode] : [])]);
+function modelConfig(role) {
+  const [provider, ...model] = role.provider.split("/");
+  // null clears a field in Paseo; a field left out keeps the old value, which another provider may refuse (its mode ids differ).
+  return { provider, model: model.join("/"), thinkingOptionId: role.thinking ?? null, modeId: role.mode ?? null };
 }
+
+/** Whether the affair's looks run on a tier, whose model changes over time. */
+export const followsTier = (policy, state) => isTier(roleOf(policy, state.roleName || undefined).provider);
+
 export const inspect = (run, scheduleId) => json(run, ["schedule", "inspect", scheduleId]);
+
+/**
+ * Gives the plan the model of the affair's role. A fixed model is compared only when asked (`force`: the role changed), so
+ * a plan tuned by hand stays. Returns whether it changed the plan, or null when there was nothing to compare.
+ */
+export async function syncModel(ctx, state, { plan = undefined, force = false } = {}) {
+  if (!force && !followsTier(ctx.policy, state)) return null;
+  const role = roleOf(ctx.policy, state.roleName || undefined);
+  const current = plan ?? await inspect(ctx.run, state.scheduleId);
+  if (current.status === "completed" || current.status === "ended") return null;
+  if (current.target?.type !== "new-agent" || !current.target.config) throw new Error("计划里找不到模型配置，请检查 Paseo 的计划。");
+  const config = modelConfig(await ctx.models.pick(role));
+  if (Object.entries(config).every(([key, value]) => (current.target.config[key] ?? null) === value)) return false;
+  await ctx.patchSchedule(state.scheduleId, config);
+  return true;
+}
 
 /**
  * Makes the schedule say what the log says: the next time, and paused once the affair is over. Returns what it changed.
  * A plan that is gone or ended is not made again here (the workspace it ran in may be archived): that is told, not fixed.
+ * `followModel` brings the plan's model up to date and returns whether it did; it does not throw, so the times are always set.
  */
-export async function sync(run, state, policy, now = Date.now) {
+export async function sync(ctx, state, followModel) {
+  const { run, policy, now } = ctx;
   if (!state.scheduleId) return { changed: [], problem: modeOf(state, policy) === "drive" ? "" : "还没有计划" };
   let plan;
   try {
@@ -65,7 +89,9 @@ export async function sync(run, state, policy, now = Date.now) {
   if (wantPaused && plan.status === "active") {
     await pause(run, state.scheduleId);
     changed.push("paused");
-  } else if (!wantPaused) {
+  }
+  if (await followModel(plan)) changed.push("model");
+  if (!wantPaused) {
     if (plan.status === "paused") {
       await resume(run, state.scheduleId);
       changed.push("resumed");

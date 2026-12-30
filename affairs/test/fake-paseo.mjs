@@ -77,7 +77,8 @@ else if (group === "project" && action === "create") {
   save();
   out({ workspaceId: first, archived: true });
 } else if (group === "schedule" && action === "create") {
-  const s = { id: next("sch"), name: flag("--name"), prompt: first, cadence: { type: "cron", expression: flag("--cron"), timezone: flag("--timezone") }, provider: flag("--provider"), thinking: flag("--thinking"), mode: flag("--mode"), workspace: flag("--workspace"), delivery: flag("--deliver"), status: "active", runs: 0 };
+  const s = { id: next("sch"), name: flag("--name"), prompt: first, cadence: { type: "cron", expression: flag("--cron"), timezone: flag("--timezone") }, provider: flag("--provider"), thinking: flag("--thinking"), mode: flag("--mode"), workspace: flag("--workspace"), delivery: flag("--deliver"), status: "active", runs: 0,
+    target: { type: "new-agent", config: { provider: flag("--provider").split("/")[0], model: flag("--provider").split("/").slice(1).join("/"), thinkingOptionId: flag("--thinking"), modeId: flag("--mode") } } };
   db.schedules.push(s);
   save();
   out({ id: s.id, name: s.name, status: s.status });

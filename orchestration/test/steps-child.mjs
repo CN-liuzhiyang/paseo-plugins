@@ -3,7 +3,7 @@
 //   node test/steps-child.mjs <logDir> <runId> <dir> <commit | backfill> [<agent to tell when it ends>]
 
 import { runFlow } from "../runtime/run.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { commitThenBackfill } from "./steps-flows.mjs";
 import { fakeExecutor } from "./fake-executor.mjs";
 
@@ -12,7 +12,7 @@ const result = await runFlow(commitThenBackfill({ dieIn }), {
   logDir,
   runId,
   input: { dir },
-  roster: await loadRoster([ROLES_DIR]),
+  roster: await fixtureRoster(),
   executor: fakeExecutor({ carrier: "input" }),
   cwd: dir,
   caller: null,

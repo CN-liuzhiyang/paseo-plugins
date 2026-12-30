@@ -137,6 +137,13 @@ export function chatCreateOptions(ctx, s) {
   };
 }
 
+export async function resolvedChatCreateOptions(ctx, s) {
+  const options = chatCreateOptions(ctx, s);
+  const { config } = options;
+  const role = await ctx.models.pick({ provider: config.provider, thinking: config.thinkingOptionId });
+  return { ...options, config: { ...config, provider: role.provider } };
+}
+
 /** The one line a new chat starts with (it is drawn, not said: the model does not see it); nothing when it replaces one that failed. */
 export function noticeFor(why, title) {
   if (why === "first") return `开始盯「${title}」。我先去看一眼，有结果写在这里。`;

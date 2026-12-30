@@ -19,7 +19,7 @@ import advisor from "./flows/advisor.mjs";
 import { runFlow, RunRefused } from "../runtime/run.mjs";
 import { flow } from "../runtime/flow.mjs";
 import { checkEvents, readEvents, eventsFile } from "../runtime/events.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { claimFile, claimRun, runIdProblem, ClaimTaken, LIVE_WITHIN_MS } from "../runtime/claim.mjs";
 import { affairProblems, parseAffair, LABEL_LIMIT } from "../runtime/affair.mjs";
 import { parseConfig } from "../runtime/config.mjs";
@@ -34,7 +34,7 @@ let roster;
 const tmp = (name) => tempDir(`orch-${name}-`);
 
 before(async () => {
-  roster = await loadRoster([ROLES_DIR]);
+  roster = await fixtureRoster();
 });
 
 const ANSWER = { verdict: "v", reasoning: "r", recommendation: "do", whatWouldChangeMyMind: "w", confidence: "high" };

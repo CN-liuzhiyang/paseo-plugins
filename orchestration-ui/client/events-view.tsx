@@ -1,6 +1,6 @@
 import { Pressable, Text, View } from "react-native";
 import { formatTime } from "../shared/format";
-import type { RunState } from "../shared/run";
+import { modelResolutionLine, type RunState } from "../shared/run";
 import { Fold, MONO, useUi } from "./ui";
 
 // The evidence layer: the events as the runtime wrote them, and whatever did not fit the contract.
@@ -73,6 +73,7 @@ export function EventsView({
           const event = eventRecord(value) ?? {};
           const kind = String(event.kind ?? "?");
           const level = event.kind === "log" ? event.level : null;
+          const model = kind === "model.resolved" ? modelResolutionLine(event) : null;
           return (
             <Pressable
               key={index}
@@ -97,10 +98,10 @@ export function EventsView({
                   { flex: 1, flexShrink: 1, minWidth: 0 },
                   level === "error" ? { color: ui.tone("danger") } : level === "warn" ? { color: ui.tone("warning") } : null,
                 ]}
-                numberOfLines={3}
+                numberOfLines={model ? 1 : 3}
                 selectable
               >
-                {rest(event)}
+                {model ?? rest(event)}
               </Text>
             </Pressable>
           );

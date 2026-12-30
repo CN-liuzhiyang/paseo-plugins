@@ -8,6 +8,7 @@ import { eventsFile, readEvents } from "./events.mjs";
 import { readRunState } from "./state.mjs";
 import { pointOf, pointPrint } from "./resume-point.mjs";
 import { totalCost } from "./executor.mjs";
+import { modelChangeLines } from "./model-resolution.mjs";
 
 const oneLine = (text, limit = 120) => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
 const resumeStatus = (point) => point ? { ...pointOf(point), print: pointPrint(point) } : null;
@@ -61,6 +62,7 @@ export function runStatus({ dir, runId, now = Date.now, spawnedAt = null }) {
   const spent = new Map();
   let resume = null;
   let end = null;
+  const modelChanges = [];
   for (const e of events) {
     if (e.kind === "phase.start") {
       open.push(e.phase);
@@ -85,6 +87,8 @@ export function runStatus({ dir, runId, now = Date.now, spawnedAt = null }) {
       }
     } else if (e.kind === "resume") {
       resume = e.cleared ? null : resumeStatus(e);
+    } else if (e.kind === "model.resolved") {
+      modelChanges.push(...modelChangeLines(e));
     } else if (e.kind === "run.end") {
       end = e;
     }
@@ -111,6 +115,7 @@ export function runStatus({ dir, runId, now = Date.now, spawnedAt = null }) {
   out.costUsd = cost?.totalUsd ?? null;
   out.costUnknown = cost?.unknown === true || Boolean(cost?.partial);
   out.costEstimated = cost?.estimated === true;
+  if (modelChanges.length > 0) out.modelChanges = modelChanges;
   if (end) {
     out.endedAt = end.ts;
     out.durationMs = end.durationMs ?? null;

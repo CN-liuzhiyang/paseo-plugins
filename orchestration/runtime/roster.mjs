@@ -24,6 +24,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.mjs";
+import { parseTier } from "./models.mjs";
 
 export const ROLES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "roles");
 
@@ -36,8 +37,17 @@ const FIELDS = {
   provider: {
     required: true,
     // A bare family ("claude") runs whatever Paseo's default model is that
-    // day, which is the churn roles exist to pin down.
-    valid: (v) => /^[a-z][a-z0-9-]*\/[^\s"']+$/.test(v) || "must be <family>/<model>, e.g. claude/claude-opus-5-5",
+    // day, which is the churn roles exist to pin down. A tier (models.mjs)
+    // moves only to a newer version of the same model.
+    valid: (v) => {
+      if (!/^[a-z][a-z0-9-]*\/[^\s"']+$/.test(v)) return "must be <family>/<model> or <family>/<tier>@latest, e.g. claude/claude-opus-5-5";
+      try {
+        parseTier(v);
+        return true;
+      } catch (error) {
+        return error.message;
+      }
+    },
   },
   description: { required: true, valid: () => true },
   // Thinking ids are per model, so only smoke.mjs can check the value itself.

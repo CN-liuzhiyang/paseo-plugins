@@ -16,7 +16,7 @@ import { runFlow, RunRefused } from "../runtime/run.mjs";
 import { flow } from "../runtime/flow.mjs";
 import { Journal } from "../runtime/journal.mjs";
 import { LineBusy, lineIo, lineLockFile, takeLine } from "../runtime/line-lock.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { settleRun, SettleRefused } from "../runtime/orch.mjs";
 import { fakeExecutor } from "./fake-executor.mjs";
 import { tempDir } from "./temp.mjs";
@@ -26,7 +26,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let roster;
 before(async () => {
-  roster = await loadRoster([ROLES_DIR]);
+  roster = await fixtureRoster();
 });
 
 const make = (body) => flow({ name: "line-test", description: "d", phases: [], inputs: {}, grants: [], run: (_, $) => body($) });

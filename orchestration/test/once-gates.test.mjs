@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { runFlow } from "../runtime/run.mjs";
 import { flow, checkFlow, scanOnceGates } from "../runtime/flow.mjs";
 import { readEvents, checkEvents } from "../runtime/events.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { fakeExecutor } from "./fake-executor.mjs";
 import { tempDir } from "./temp.mjs";
 
@@ -22,7 +22,7 @@ const FLOW_MJS = pathToFileURL(path.join(HERE, "..", "runtime", "flow.mjs")).hre
 
 let roster;
 before(async () => {
-  roster = await loadRoster([ROLES_DIR]);
+  roster = await fixtureRoster();
 });
 
 const GATE = '{ title: "approve", content: "x", timeout: "1m", input: { label: "code" } }';

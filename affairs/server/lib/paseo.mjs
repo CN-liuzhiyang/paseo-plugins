@@ -35,11 +35,17 @@ function launch() {
 }
 
 /** @returns {(args: string[]) => Promise<{stdout: string, stderr: string, exitCode: number}>} a runner bound to one daemon home (null: the default). */
-export function makeRun({ home = process.env.PASEO_HOME || null, timeoutMs = 60_000 } = {}) {
+export function makeRun({ home = process.env.PASEO_HOME || null, timeoutMs = 60_000, scheduleScript = "" } = {}) {
   // detachAfterMs: a command that stays running past that long (run-once waits for the whole look) is let go of, not waited for.
   return (args, { detachAfterMs = 0 } = {}) =>
     new Promise((resolve, reject) => {
       const { exe, head, env } = launch();
+      if (scheduleScript) {
+        if (head.at(-2) !== "node-script") throw new Error("更新计划的推理档位需要带 Node runner 的 Paseo 桌面版。");
+        const cli = head.pop();
+        const sdk = path.resolve(path.dirname(cli), "..", "..", "client", "dist", "node", "lean.js");
+        head.push(scheduleScript, sdk);
+      }
       const argv = [...args, ...(home ? ["--home", home] : [])];
       const child = spawn(exe, [...head, ...argv], { windowsHide: true, env: { ...process.env, ...env } });
       let stdout = "";
@@ -63,6 +69,18 @@ export function makeRun({ home = process.env.PASEO_HOME || null, timeoutMs = 60_
         resolve({ stdout, stderr, exitCode: exitCode ?? -1 });
       });
     });
+}
+
+/** The CLI can inspect the full target, but only its SDK can patch thinking in place. */
+export async function patchScheduleModel(run, bin, scheduleId, config) {
+  if (!bin) throw new Error("请在 policy.json 里配置 binPath，再更新计划的模型。");
+  const { ownerEndpoint } = await json(run, ["status"]);
+  if (typeof ownerEndpoint !== "string" || !/^(?:\\\\\.\\pipe\\|(?:pipe|unix):\/\/|\/)/.test(ownerEndpoint)) {
+    throw new Error("Paseo 没有可用的本机管理端点。请启动新版 Paseo 后再同步计划。");
+  }
+  const scheduleScript = path.resolve(path.dirname(bin), "..", "server", "lib", "schedule-model.mjs");
+  const result = await json(makeRun({ home: null, timeoutMs: 15_000, scheduleScript }), [ownerEndpoint, scheduleId, JSON.stringify(config)]);
+  if (Object.entries(config).some(([key, value]) => (result[key] ?? null) !== value)) throw new Error("Paseo 返回的计划模型和要求的值不一致，请检查计划。");
 }
 
 /** What a failed CLI said, in one line: the message of a JSON error, else all its lines joined (the first of a pretty-printed JSON is only "{"). */

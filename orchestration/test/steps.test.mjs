@@ -19,7 +19,7 @@ import { flow, define, text } from "../runtime/flow.mjs";
 import { checkEvents, readEvents } from "../runtime/events.mjs";
 import { claimFile } from "../runtime/claim.mjs";
 import { Journal } from "../runtime/journal.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { parseResumeArgs, resumeRun, settleRun, listSteps, SettleRefused, UsageError } from "../runtime/orch.mjs";
 import { resumedFile, ResumeRefused } from "../runtime/resume.mjs";
 import { fakeExecutor } from "./fake-executor.mjs";
@@ -72,7 +72,7 @@ const flowFile = (name) => path.join(FLOWS, `${name}.mjs`);
 
 let roster;
 before(async () => {
-  roster = await loadRoster([ROLES_DIR]);
+  roster = await fixtureRoster();
 });
 
 const options = (extra = {}) => ({ roster, caller: null, gatePollMs: 5, agentProbeDelays: [5], executor: fakeExecutor(), cwd: "C:/work", ...extra });
