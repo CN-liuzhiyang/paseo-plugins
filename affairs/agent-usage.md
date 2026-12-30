@@ -4,6 +4,17 @@
 
 下面写作 `affair`，实际是 `node <affair.mjs 的路径> ...`（路径看这台机器的档案）。
 
+## 模型档位
+
+在事项数据目录的 `policy.json` 中，把 `roles.<角色>.provider` 写成 `claude/sonnet@latest` 或 `codex/sol@latest`，
+并在该角色的 `thinking` 保留所需推理档位。例如 `"roles": { "glance": { "provider": "claude/haiku@latest", "thinking": "high" } }`。
+`roles.<角色>.chat` 也接受同样的写法。`chat.role`、`drive.role` 和 `drive.workerRole` 仍填写角色名。全名继续固定版本。
+事项与编排分开安装时，把 `flows.orch` 指向编排的 `runtime/orch.mjs`。用 `affair doctor` 检查配置和档位。
+
+有角色跟代时，插件启动和每小时检查一次，同时检查编排角色。已有对话继续用原来的模型，新开的对话和派活用解析后的全名。
+定时看一眼的计划会在同步时更新，原位更新 thinking 需要支持本机管理端点的 Paseo 桌面版。模型清单暂时读不到时沿用上次结果。
+在现有推送的个人安静时段之外，模型变化会合成一条「模型换代」消息。第一次看到的档位建立基线，推送失败留到下次检查重试。
+
 ## 他说什么，你跑什么
 
 | 他说 | 你跑 |

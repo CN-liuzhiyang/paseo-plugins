@@ -36,6 +36,7 @@ export async function dispatch(ctx, ref, { contract, provider, thinking, mode, t
   let workspaceId = s.workspaceId;
   title ||= path.basename(file, path.extname(file));
   try {
+    ({ provider } = await ctx.models.pick({ provider, thinking }));
     if (cwd && (!s.workdir || !samePath(cwd, s.workdir))) workspaceId = await directoryWorkspace(ctx.run, path.resolve(cwd), title || s.title);
     // Paseo limits the title to 60 UTF-16 code units. Drop any split surrogate at the end.
     const agentTitle = `${s.title}：${title}`.trim().slice(0, 60).replace(/[\uD800-\uDBFF]$/u, "").trimEnd();

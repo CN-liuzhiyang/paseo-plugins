@@ -83,6 +83,7 @@ import { PRINT_SHAPE, pointPrint } from "./resume-point.mjs";
 import { AGENT_ID, wakeLost } from "./wake.mjs";
 import { loadRoster, bindRole } from "./roster.mjs";
 import { modelResolver, resolveBound } from "./model-resolution.mjs";
+import { modelCatalog } from "./model-catalog.mjs";
 import { carrierKind } from "./gate.mjs";
 import { paseoExecutor } from "./executor.mjs";
 import { loadConfig } from "./config.mjs";
@@ -99,6 +100,7 @@ const USAGE = [
   "  node runtime/orch.mjs summary <runId> [--log-dir <dir>]",
   "  node runtime/orch.mjs check <flow.mjs | name>",
   "  node runtime/orch.mjs gate-carrier",
+  "  node runtime/orch.mjs models [<tier> | <tier>#<thinking> ...]",
   "  node runtime/orch.mjs list",
 ].join("\n");
 
@@ -546,6 +548,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (command === "list" && target === undefined) {
     try {
       print({ flows: await listFlows() });
+      process.exit(0);
+    } catch (error) {
+      console.error(`${error.name}: ${error.message}`);
+      process.exit(2);
+    }
+  }
+
+  if (command === "models") {
+    try {
+      const result = await modelCatalog([target, ...rest].filter((arg) => arg !== undefined));
+      await new Promise((resolve, reject) => {
+        process.stdout.write(`${JSON.stringify(result)}\n`, (error) => error ? reject(error) : resolve());
+      });
       process.exit(0);
     } catch (error) {
       console.error(`${error.name}: ${error.message}`);
