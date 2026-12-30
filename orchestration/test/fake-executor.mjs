@@ -30,6 +30,7 @@
 // `lateWrite`: the allow is taken only after the gate has given up on the card and cleaned up -- its files appear
 // when the gate's agent is looked at afterwards (the runner's own sweep is then the only thing that can remove them).
 // `providers` is what providerAvailable reports as available.
+// `models` maps a family to the model ids listModels reports, each with every thinking level (what a role's tier resolves to).
 // `workspaces` is the daemon's list of workspaces; two executors given the same
 // array are two clients of one daemon. `workspaceDelayMs` spaces out making one,
 // `workspaceFails` makes listing (`"list"`) or making (`"create"`) fail. Like Paseo, an
@@ -101,12 +102,19 @@ export async function carryAs(carrier, prompt, { typed, message, inputValue = "4
   }
 }
 
+const THINKING = ["off", "low", "medium", "high", "xhigh", "max"];
+const MODELS = {
+  claude: ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"],
+  codex: ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
+};
+
 export function fakeExecutor({
   answer = () => ({}),
   carrier = "approve",
   usd = 0.01,
   delayMs = 0,
   providers = ["orch-gate"],
+  models = MODELS,
   typed = "这个类的源文件不对，别批",
   message = "denied from the command line",
   inputValue = "483921",
@@ -211,6 +219,10 @@ export function fakeExecutor({
       // Like the real executor (executor.mjs): the affair's workspace is made in the background.
       workspaces.push({ workspaceId, cwd, title: [...title].slice(0, 120).join(""), background: true });
       return { workspaceId };
+    },
+
+    async listModels(family) {
+      return (models[family] ?? []).map((id) => ({ id, thinkingOptionIds: THINKING }));
     },
 
     async providerAvailable(family) {
