@@ -71,7 +71,7 @@ import { loadFlow, checkFlow } from "./flow.mjs";
 import { runFlow, jsonSafe, takeRunId, settleRefusal, GATE_ROLE } from "./run.mjs";
 import { resolveFlowFile, resolveTarget } from "./resolve.mjs";
 import { listFlows } from "./catalog.mjs";
-import { readResultSummary } from "./summary.mjs";
+import { readRunSummary } from "./summary.mjs";
 import { logDir as configuredLogDir } from "./config.mjs";
 import { claimResumption, lineageOf, readResumePoint, ResumeRefused } from "./resume.mjs";
 import { Journal, JournalError, MAX_VALUE_BYTES, known } from "./journal.mjs";
@@ -82,6 +82,7 @@ import { runStatus } from "./status.mjs";
 import { PRINT_SHAPE, pointPrint } from "./resume-point.mjs";
 import { AGENT_ID, wakeLost } from "./wake.mjs";
 import { loadRoster, bindRole } from "./roster.mjs";
+import { modelResolver, resolveBound } from "./model-resolution.mjs";
 import { carrierKind } from "./gate.mjs";
 import { paseoExecutor } from "./executor.mjs";
 import { loadConfig } from "./config.mjs";
@@ -529,6 +530,15 @@ export async function runWakeLost(argv, { logDir = configuredLogDir(), executor,
   return { ok: true, dryRun: parsed.values["dry-run"] === true, woken };
 }
 
+/** Who answers a gate's card, for the caller to check before starting a run. */
+export async function gateCarrier({ roster, executor = paseoExecutor() } = {}) {
+  const bound = bindRole(roster ?? await loadRoster(), { role: GATE_ROLE });
+  const { provider } = bound.provider.includes("@")
+    ? await resolveBound(bound, modelResolver({ dir: configuredLogDir(), executor }))
+    : bound;
+  return { role: GATE_ROLE, provider, carrier: carrierKind(provider), family: provider.split("/")[0] };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [command, target, ...rest] = process.argv.slice(2);
   const print = (value) => console.log(JSON.stringify(printable(value), null, 2));
@@ -547,8 +557,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   // model. A plugin that starts runs asks this before starting one, to know which provider has to be up.
   if (command === "gate-carrier" && target === undefined) {
     try {
-      const bound = bindRole(await loadRoster(), { role: GATE_ROLE });
-      print({ role: GATE_ROLE, provider: bound.provider, carrier: carrierKind(bound.provider), family: bound.provider.split("/")[0] });
+      print(await gateCarrier());
       process.exit(0);
     } catch (error) {
       console.error(`${error.name}: ${error.message}`);
@@ -586,7 +595,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     if (command === "summary") {
       const { values } = parseArgs({ args: rest, options: { "log-dir": { type: "string" } }, strict: true });
-      const result = { summary: await readResultSummary(target, { logDir: values["log-dir"] }) };
+      const result = await readRunSummary(target, { logDir: values["log-dir"] });
       await new Promise((resolve, reject) => {
         process.stdout.write(`${JSON.stringify(result)}\n`, (error) => error ? reject(error) : resolve());
       });

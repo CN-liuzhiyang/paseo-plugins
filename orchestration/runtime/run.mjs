@@ -23,6 +23,7 @@ import { isStep, validate } from "./step.mjs";
 import { CheckFailed, applyFix, extractJson, fixErrors, fixPrompt, normalizeProblems, planFix, problemsOf, schemaFailure, stripUndeclared } from "./answer.mjs";
 import { unknownOption } from "./paseo-cli.mjs";
 import { loadRoster, bindRole, composePrompt } from "./roster.mjs";
+import { bindModelCall, modelChangeLines, modelResolver, readModelHistory, rememberModel, resolveRoster } from "./model-resolution.mjs";
 import { fenceFor } from "./fences.mjs";
 import { EventLog, eventsFile } from "./events.mjs";
 import { affairProblems } from "./affair.mjs";
@@ -374,13 +375,20 @@ async function runClaimed(target, options, taken) {
     }
   }
   const executor = options.executor ?? paseoExecutor({ host: remote?.endpoint ?? null });
+  const localExecutor = options.executor ?? (host ? paseoExecutor() : executor);
+  let history;
+  const priorModels = resumeOf === null ? undefined : () => (history ??= readModelHistory(dir, lineage, resumeOf, roster));
+  const pendingModels = [];
+  let recordModel = (entry) => { pendingModels.push(entry); };
+  const resolveModel = modelResolver({ dir, host, executor, history: priorModels, record: (entry) => recordModel(entry) });
+  const resolvedRoster = await resolveRoster(roster, resolveModel);
   const grants = [...DEFAULT_GRANTS, ...f.grants];
   // A flow that can gate needs its carrier before the first spend: finding out
   // at the gate would throw away every paid step before it.
   if (grants.includes("gate:deny")) {
     let bound;
     try {
-      bound = bindRole(roster, { role: GATE_ROLE });
+      bound = bindRole(resolvedRoster, { role: GATE_ROLE });
       fenceFor(bound.provider, "ask-human");
     } catch (error) {
       throw new RunRefused(`flow "${f.name}" can gate, but its carrier cannot run: ${error.message}`);
@@ -816,9 +824,10 @@ async function runClaimed(target, options, taken) {
   };
 
   const role = (name) => {
-    const { instructions, ...bound } = bindRole(roster, { role: name });
+    const { instructions, ...bound } = bindRole(resolvedRoster, { role: name });
     return bound;
   };
+  const bindCall = (options) => bindModelCall(roster, resolvedRoster, options, resolveModel);
 
   // One `$.resumeWith`, looked at. Never rejects: whatever goes wrong with a declaration is a warning, not a run that fails.
   const declareResume = async (point) => {
@@ -973,7 +982,10 @@ async function runClaimed(target, options, taken) {
     if (!Number.isInteger(fixes) || fixes < 0 || fixes > MAX_FIXES) throw new TypeError(`$.ask(${step.name}): fixes is how many times the answer may be sent back to be corrected, 0 to ${MAX_FIXES} (default ${DEFAULT_FIXES})`);
     // Named before anything is awaited: the order a flow asks in is what the names follow.
     const journalId = again ? again.journalId : nextId("ask", step.name);
-    const bound = bindRole(roster, callOptions);
+    if (ending) throw new RunEnded();
+    let bound = again?.bound ?? bindCall(callOptions);
+    if (bound instanceof Promise) bound = await bound;
+    if (ending) throw new RunEnded();
     const fence = fenceFor(bound.provider, step.effects);
     const continues = again?.continues ?? null;
     if (continues && fence.mode !== continues.fenceMode) {
@@ -1252,9 +1264,12 @@ async function runClaimed(target, options, taken) {
       // Named before anything is awaited. What this asks is fingerprinted with the answer it follows, and with the agent that gave it, whose
       // conversation it goes on with: if either is not what the journal's was given, the journal's does not answer this.
       const journalId = nextId("again", rec.journalId);
+      if (ending) throw new RunEnded();
       // A new agent is asked as what the roles say now (the provider and thinking they resolve to, and the instructions), not as the names the
       // flow wrote; an agent asked again is the one that was, so who it is answers that.
-      const bound = bindRole(roster, callOptions);
+      let bound = bindCall(callOptions);
+      if (bound instanceof Promise) bound = await bound;
+      if (ending) throw new RunEnded();
       const print = fingerprint({
         prev: fingerprint(rec.text),
         prevPrint: rec.print,
@@ -1270,7 +1285,7 @@ async function runClaimed(target, options, taken) {
       });
       const reused = await recordedAnswer(journalId, print, "again", step, undefined, check);
       if (reused) {
-        const asked = { reused, journalId, print, continues: reused.mode === "continues" ? rec : null, revises: reused.mode === "revises" ? rec : null, ...(stepForm ? {} : { text }) };
+        const asked = { bound, reused, journalId, print, continues: reused.mode === "continues" ? rec : null, revises: reused.mode === "revises" ? rec : null, ...(stepForm ? {} : { text }) };
         return askCall(step, stepInput, callOptions, asked);
       }
 
@@ -1280,10 +1295,10 @@ async function runClaimed(target, options, taken) {
         if (why) caveat(`again: the agent of ${rec.callId} ${why}, so a new agent is asked and given the previous version`, null);
       }
       if (fresh || why) {
-        const again = { journalId, print, continues: null, revises: rec, file: versionFile(rec), ...(stepForm ? { handover: true } : { text }) };
+        const again = { bound, journalId, print, continues: null, revises: rec, file: versionFile(rec), ...(stepForm ? { handover: true } : { text }) };
         return askCall(step, stepInput, callOptions, again);
       }
-      return askCall(step, stepInput, callOptions, { journalId, print, continues: rec, revises: null, ...(stepForm ? {} : { text, file: versionFile(rec) }) });
+      return askCall(step, stepInput, callOptions, { bound, journalId, print, continues: rec, revises: null, ...(stepForm ? {} : { text, file: versionFile(rec) }) });
     },
 
     /**
@@ -1473,7 +1488,7 @@ async function runClaimed(target, options, taken) {
         throw new TypeError("$.gate: holdPath must be a path ending in .receipt.txt");
       }
       if (!grants.includes("gate:deny")) throw new GrantError("gate:deny", grants);
-      const bound = bindRole(roster, { role: GATE_ROLE });
+      const bound = bindRole(resolvedRoster, { role: GATE_ROLE });
       const fence = fenceFor(bound.provider, "ask-human");
       const carrier = carrierKind(bound.provider);
       if (input && carrier !== "provider") {
@@ -1722,6 +1737,19 @@ async function runClaimed(target, options, taken) {
   // pid and hostname let a reader on the same machine ask whether the run is
   // still alive instead of guessing from the time of the last event.
   log.emit("run.start", { flow: describeFlow(f), source, input, caller, cwd, host, pid: process.pid, hostname: os.hostname(), affair, resumeOf, resumePrint, lineage, redo, notify });
+  const emitModel = async (entry) => {
+    if (log.closed) return;
+    if (JSON.stringify(log.scrub(entry)) !== JSON.stringify(entry)) throw new Error("a model resolution contains a value this run keeps secret");
+    let previous = null;
+    try {
+      previous = await rememberModel(dir, entry);
+    } catch (error) {
+      log.emit("log", { level: "warn", message: `could not remember the model for ${entry.tier}: ${describeThrown(error)}` });
+    }
+    log.emit("model.resolved", { ...entry, previous });
+  };
+  recordModel = emitModel;
+  if (pendingModels.length > 0) await Promise.all(pendingModels.map(emitModel));
   if (journal.damaged.length > 0) {
     const where = journal.damaged.slice(0, 3).map((d) => d.line).join(", ");
     caveat(`journal: ${journal.damaged.length} line(s) of ${journal.file} cannot be read (line ${where}${journal.damaged.length > 3 ? ", ..." : ""}), so what they held is not known; a step that cannot be taken back and has no record is not done on that account`, null);
@@ -1837,6 +1865,7 @@ async function runClaimed(target, options, taken) {
       caveat(`wake: the config could not be read, so no steward was looked for (${configError.message})`, null);
     }
   }
+  const resolveWakeModel = host ? modelResolver({ dir, executor: localExecutor, history: priorModels, record: emitModel }) : resolveModel;
   const woken = await wakeAtEnd({
     run: {
       flow: f,
@@ -1856,14 +1885,16 @@ async function runClaimed(target, options, taken) {
       events: log.file,
     },
     dir,
-    executor: options.executor ?? (host ? paseoExecutor({ host: null }) : executor),
+    executor: localExecutor,
     roster,
+    resolveModel: resolveWakeModel,
     stewards,
     timeoutMs: options.wakeTimeoutMs,
     scrub: (text) => log.scrub(text),
   });
   log.emit("wake", woken.event);
-  log.emit("run.end", { outcome, value: recorded, summary, stop, error, durationMs, cost, caveats: [...caveats], resume });
+  const modelChanges = log.events.filter((event) => event.kind === "model.resolved").flatMap(modelChangeLines);
+  log.emit("run.end", { outcome, value: recorded, summary, stop, error, durationMs, cost, caveats: [...caveats], resume, ...(modelChanges.length ? { modelChanges } : {}) });
   process.removeListener("exit", sweepInputs);
   // The line goes back when nothing this run started can write to it any more; a step that cannot be taken back, begun before the run
   // ended, may still be acting, and a run that carried this one on now would do it again.
@@ -1881,6 +1912,7 @@ async function runClaimed(target, options, taken) {
     outcome,
     value,
     summary,
+    ...(modelChanges.length ? { modelChanges } : {}),
     runId,
     events: log.file,
     cost,

@@ -16,6 +16,7 @@ import path from "node:path";
 import { affairProblems } from "./affair.mjs";
 import { PRINT_SHAPE, pointProblems } from "./resume-point.mjs";
 import { EFFECTS } from "./step.mjs";
+import { modelResolutionEventFits } from "./models.mjs";
 
 export const EVENTS_VERSION = 1;
 
@@ -239,6 +240,9 @@ export function checkEvents(events, { strict = false, complete = false } = {}) {
         );
         break;
       }
+      case "model.resolved":
+        need(event, modelResolutionEventFits(event), "invalid model resolution (host, tier, thinking, provider, source, previous or heldBack)");
+        break;
       case "phase.start":
       case "phase.end": {
         if (!phases.has(event.phase)) {
@@ -492,6 +496,7 @@ export function checkEvents(events, { strict = false, complete = false } = {}) {
           "error must be { name, message } when failed or timed out and null otherwise",
         );
         need(event, typeof event.durationMs === "number", "durationMs is not a number");
+        if ("modelChanges" in event) need(event, Array.isArray(event.modelChanges) && event.modelChanges.every(isString), "modelChanges is not string[]");
         need(
           event,
           event.cost === null || (isObject(event.cost) && typeof event.cost.totalUsd === "number" && typeof event.cost.agentCount === "number" && isString(event.cost.partial)),

@@ -89,6 +89,7 @@ export class CheckFailed extends Error {
 /** The answer is sent back to the agent that gave it, with only these problems, when it does not pass (CONVENTIONS.md "R6"). */
 export interface AskOptions<Out = unknown> {
   role?: string;
+  /** Full provider id or a tier such as `codex/sol@latest`, resolved once per thinking level in this line of runs. */
   provider?: string;
   thinking?: string;
   title?: string;
@@ -121,6 +122,7 @@ export interface AgainOptions<Out = unknown> {
   /** A new agent instead of the one that answered: given the previous version in a file, and free to be another role. */
   fresh?: boolean;
   role?: string;
+  /** Full provider id or a tier such as `codex/sol@latest` when starting a fresh agent. */
   provider?: string;
   thinking?: string;
   cwd?: string;
@@ -337,7 +339,7 @@ export function describeFlow(flow: Flow<Fields, unknown>): object;
 export function loadFlow(target: string | Flow<Fields, unknown>): Promise<{ flow: Flow<Fields, unknown>; source: string | null; text: string | null }>;
 export function checkFlow(
   target: string | Flow<Fields, unknown>,
-  options?: { roster?: object },
+  options?: { roster?: object; executor?: { listModels(family: string): Promise<{ id: string; thinkingOptionIds?: string[] }[]> } },
 ): Promise<{ ok: boolean; flow: object | null; steps: object[]; problems: string[]; warnings: string[]; notChecked: string[] }>;
 export function scanSource(flow: Flow<Fields, unknown>, source: string): string[];
 export const DEFAULT_GRANTS: readonly string[];

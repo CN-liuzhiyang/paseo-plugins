@@ -6,14 +6,9 @@ import { eventsFile, readEvents } from "./events.mjs";
 import { isFlow } from "./flow.mjs";
 import { resolveFlowFile } from "./resolve.mjs";
 
-/** Read a completed run without executing it. Only load code found by the configured flow lookup. */
-export async function readResultSummary(runId, { logDir = configuredLogDir() } = {}) {
-  if (runIdProblem(runId)) return null;
+async function flowSummary(events) {
+  const start = events[0];
   try {
-    const events = readEvents(eventsFile(logDir, runId));
-    const start = events[0];
-    if (start?.kind !== "run.start" || events.at(-1)?.kind !== "run.end" ||
-        events.some((event) => event?.runId !== runId)) return null;
     const file = resolveFlowFile(start.flow?.name);
     if (typeof start.source === "string" && realpathSync.native(start.source) !== realpathSync.native(file)) return null;
     const flow = await import(pathToFileURL(file).href);
@@ -24,4 +19,25 @@ export async function readResultSummary(runId, { logDir = configuredLogDir() } =
   } catch {
     return null;
   }
+}
+
+/** Read a completed run without executing it. Only load code found by the configured flow lookup. */
+export async function readRunSummary(runId, { logDir = configuredLogDir() } = {}) {
+  if (runIdProblem(runId)) return { summary: null };
+  let events;
+  try {
+    events = readEvents(eventsFile(logDir, runId));
+  } catch {
+    return { summary: null };
+  }
+  const end = events.at(-1);
+  if (events[0]?.kind !== "run.start" || end?.kind !== "run.end" ||
+      events.some((event) => event?.runId !== runId)) return { summary: null };
+  const summary = await flowSummary(events);
+  const changes = end.modelChanges;
+  return { summary, ...(Array.isArray(changes) && changes.length > 0 ? { modelChanges: changes } : {}) };
+}
+
+export async function readResultSummary(runId, options) {
+  return (await readRunSummary(runId, options)).summary;
 }

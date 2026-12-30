@@ -17,6 +17,7 @@
 //   stop(agentId)                           interrupt it
 //   archiveAgent(agentId)                   archive it (soft-delete; refused while it is still running)
 //   providerAvailable(family)               true when Paseo lists it as available and enabled
+//   listModels(family)                      model ids and thinking options on this daemon
 //   listWorkspaces()                        [{ workspaceId, name, cwd }], hidden ones too
 //   createWorkspace({ cwd, title })         { workspaceId } of a new background workspace on cwd
 //   notify(agentId, text, { file, timeoutMs })   a message into that agent's current turn (steer), not waited for; local daemon only
@@ -167,6 +168,8 @@ export function paseoExecutor({ host = null, cli = { runPaseo, runPaseoJson } } 
 
     // `provider ls --json` rows are { provider, status: "available" | ..., enabled: "Enabled" | "Disabled" }
     // (cli/src/commands/provider/ls.ts). Plugin providers are listed with the rest.
+    listModels: (family) => runJson(["provider", "models", family], { ...opts(), timeoutMs: 10_000 }),
+
     providerAvailable: async (family) => {
       const rows = (await runJson(["provider", "ls"], opts())) ?? [];
       return rows.some((row) => row.provider === family && row.status === "available" && row.enabled === "Enabled");

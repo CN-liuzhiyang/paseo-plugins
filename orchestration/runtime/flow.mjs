@@ -261,7 +261,7 @@ export const NOT_CHECKED = [
  *
  * @returns {Promise<{ ok: boolean, flow: object | null, steps: object[], problems: string[], warnings: string[], notChecked: string[] }>}
  */
-export async function checkFlow(target, { roster } = {}) {
+export async function checkFlow(target, { roster, executor } = {}) {
   const before = definedSteps().length;
   let loaded;
   try {
@@ -277,9 +277,22 @@ export async function checkFlow(target, { roster } = {}) {
   const warnings = steps.filter((s) => s.timeout === null).map((s) => `step "${s.name}" declares no timeout (R7); it gets the 30m default`);
   if (text !== null) warnings.push(...scanOnceGates(text));
 
-  const roles = roster ?? (await loadRoster());
+  let roles = roster ?? (await loadRoster());
+  if (Object.values(roles.roles).some((entry) => entry.provider.includes("@"))) {
+    const { modelResolver, resolveRoster } = await import("./model-resolution.mjs");
+    const { logDir } = await import("./config.mjs");
+    const daemon = executor ?? (await import("./executor.mjs")).paseoExecutor();
+    roles = await resolveRoster(roles, modelResolver({ dir: logDir(), executor: daemon }));
+  }
   for (const [name, entry] of Object.entries(roles.roles)) {
-    const family = entry.provider.split("/")[0];
+    let provider;
+    try {
+      provider = entry.provider;
+    } catch (error) {
+      warnings.push(`role "${name}": ${error.message}`);
+      continue;
+    }
+    const family = provider.split("/")[0];
     if (!fenceTableFor(family)) warnings.push(`role "${name}" runs on ${family}, which has no built-in or configured fence: any $.ask on it will be refused`);
   }
 

@@ -88,3 +88,19 @@ function follows(provider, { family, prefix, tier }) {
   const model = parseModel(provider.slice(family.length + 1));
   return model !== null && model.prefix === prefix && model.tier === tier;
 }
+
+export function matchesTier(provider, tier) {
+  if (typeof provider !== "string" || typeof tier !== "string") return false;
+  const match = TIER.exec(tier);
+  if (!match) return false;
+  const [, family, prefix, name] = match;
+  return follows(provider, { family, prefix, tier: name });
+}
+
+export function modelResolutionEventFits(event) {
+  return (event.host === null || typeof event.host === "string") &&
+    (event.thinking === null || typeof event.thinking === "string") &&
+    matchesTier(event.provider, event.tier) && ["list", "last", "lineage", "legacy"].includes(event.source) &&
+    (event.previous === null || (event.source === "list" && matchesTier(event.previous, event.tier) && event.previous !== event.provider)) &&
+    (event.heldBack === null || (event.source === "list" && matchesTier(event.heldBack, event.tier) && event.heldBack !== event.provider));
+}
