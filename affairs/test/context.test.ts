@@ -8,7 +8,7 @@ import * as ops from "../server/lib/ops.mjs";
 import { append, fold, load, read } from "../server/lib/log.mjs";
 import { primaryLink, parseLink, hrefOf } from "../server/lib/links.mjs";
 import { keyOfDir, keyOfRemote, keyOfSvn, localPathOf, matchesProject } from "../server/lib/projects.mjs";
-import { finishWork, flushWork, refreshWork, restoreWork, saveWork, sizeWarnings, workTexts } from "../server/lib/workdir-git.mjs";
+import { finishWork, flushWork, outsideText, refreshWork, restoreWork, saveWork, sizeWarnings, workTexts } from "../server/lib/workdir-git.mjs";
 import { injectProject, projectContext } from "../server/lib/project-context.mjs";
 import { chatPrompt, chatHandbooks } from "../server/lib/chat.mjs";
 import { loadPolicy } from "../server/lib/policy.mjs";
@@ -145,6 +145,20 @@ test("work: stable generation, INDEX, debounce, save only this folder with unrel
   assert.equal(git(w.docs, "diff", "--cached", "--name-only"), "staged"); assert.equal(git(w.docs, "diff", "--name-only"), "seed");
   assert.equal(git(w.bare, "show", "HEAD:work/build-tool/README.md"), "# 决定\n用临时仓库验证。");
   const saved = await saveWork(w.ctx, "build-tool"); assert.equal(saved.ok, true, saved.text);
+});
+
+test("work: save names the uncommitted files outside the work folder and leaves them alone", async () => {
+  const w = stored(); const clean = await ops.save(w.ctx, "build-tool");
+  assert.equal(clean.ok, true, clean.text); assert.doesNotMatch(clean.text, /文件夹外/);
+  mkdirSync(path.join(w.docs, "knowledge")); writeFileSync(path.join(w.docs, "knowledge/查根因 a.md"), "new\n");
+  writeFileSync(path.join(w.docs, "seed"), "edited\n"); writeFileSync(path.join(w.docs, "staged"), "x\n"); git(w.docs, "add", "staged");
+  mkdirSync(path.join(w.docs, "work/other")); writeFileSync(path.join(w.docs, "work/other/README.md"), "another affair\n");
+  writeFileSync(path.join(w.folder, "README.md"), "# 决定\n再存一次。\n");
+  const saved = await ops.save(w.ctx, "build-tool"); assert.equal(saved.ok, true, saved.text);
+  assert.match(saved.text, /^已保存并推送。\n文件夹外还有没提交的：knowledge\/查根因 a\.md、seed、staged。是你改的/);
+  assert.doesNotMatch(saved.text, /work\/other/);
+  assert.equal(git(w.docs, "diff", "--cached", "--name-only"), "staged"); assert.equal(git(w.docs, "diff", "--name-only"), "seed");
+  assert.match(outsideText(Array.from({ length: 9 }, (_, i) => `f${i}`))[0], /f7 等 9 个。/);
 });
 
 test("work: rejected push rebases and retries, conflicting rebase aborts and flags", async () => {

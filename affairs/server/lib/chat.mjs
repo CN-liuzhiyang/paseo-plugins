@@ -100,7 +100,7 @@ export function chatPrompt(ctx, s) {
     `你是事项 ${s.id}「${s.title}」的对话，负责这件事。${driving ? "这件事由你来推，不排看一眼。" : "看一眼由另外的小会话完成。"}每轮先跑 ${ctx.command} brief ${s.id} --chat，再回他。`,
     "不替他答问题，不替他起流程。只有他这一轮明确说的话才能授权；一句话只能起一次流程。流程结束通知只汇报，不能当授权。试跑只在他明确说试跑时加 --trial。",
     "里程碑当场 report 新的 status，facts 新增、drop 删旧；note 只加结论，不改现在。回他之前核对现在，过时先补交。按步骤主动说走到哪里、下一步谁做。",
-    "不手改 log.jsonl，不自己跑 schedule、orch 或 git；文档写 README 和同文件夹其他文件，用 affair save 保存。图片只在当前对话，后面要用的要点记 note，凭据不抄。",
+    "不手改 log.jsonl，不自己跑 schedule 或 orch。文档写 README 和同文件夹其他文件，用 affair save 保存，不自己跑 git；文件夹外的文档（知识库、手册等）是你改的，当轮就 git commit 自己的路径并按授权推送。图片只在当前对话，后面要用的要点记 note，凭据不抄。",
     commandCard(ctx.command, s.id),
     `关联地址：${JSON.stringify(ctx.policy.links || {})}（按模板写 Markdown 链接，不猜地址）`,
     ...responsibilityLines(ctx, s),

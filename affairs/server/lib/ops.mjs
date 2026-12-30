@@ -17,7 +17,7 @@ import { isoLocal, localParts, parseLocal, speak } from "./time.mjs";
 import { ago, attachSummary, linkOf, md, say, sentOf, stamp } from "./view.mjs";
 import { clampMax, findTurns, handoffSection, normalize, oneTurn, parseLogs, sayHistory } from "./history.mjs";
 import { hrefOf, normalizedLink, primaryLink, parseLink, usableTemplates } from "./links.mjs";
-import { finishWork, refreshWork, restoreWork, saveWork, sizeWarnings, workTexts } from "./workdir-git.mjs";
+import { finishWork, outsideText, refreshWork, restoreWork, saveWork, sizeWarnings, workTexts } from "./workdir-git.mjs";
 import { projectList } from "./project-context.mjs";
 import { chatHandbooks, responsibilityLines } from "./chat.mjs";
 import { keep } from "./attach.mjs";
@@ -393,7 +393,7 @@ export async function save(ctx, ref, message = "") {
   refreshWork(ctx, r.s);
   const result = await saveWork(ctx, r.s.id, message);
   const warnings = sizeWarnings(ctx, r.s, chatHandbooks(ctx, r.s));
-  return { ...result, text: [result.text.split("\n")[0], ...warnings].join("\n") };
+  return { ok: result.ok, text: [result.text.split("\n")[0], ...outsideText(result.outside ?? []), ...warnings].join("\n") };
 }
 
 export async function here(ctx, cwd = process.cwd()) {

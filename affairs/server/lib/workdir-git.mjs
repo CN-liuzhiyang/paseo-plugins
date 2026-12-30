@@ -14,6 +14,7 @@ const writeChanged = (file, text) => {
   writeFileSync(file, text);
   return true;
 };
+const OUTSIDE_SHOWN = 8;
 const pendingDir = (ctx) => path.join(ctx.root, ".work-pending");
 export const workFolder = (ctx, id) => ctx.policy.workDir ? path.join(ctx.policy.workDir, id) : "";
 export const workTexts = (ctx, s) => {
@@ -105,13 +106,34 @@ async function commitPaths(ctx, ids, extra, message, push = true) {
   }
 }
 
+/** Uncommitted files of the same repository outside workDir: a save leaves them behind, and nobody else is told. */
+async function outsideWork(ctx) {
+  try {
+    const root = await gitWork(ctx, ["rev-parse", "--show-toplevel"]);
+    const work = path.relative(root, realpathSync.native(ctx.policy.workDir)).replaceAll("\\", "/");
+    if (!work) return [];
+    const scope = ["-z", "--", ".", `:(exclude,literal)${work}`];
+    const lists = [await gitWork(ctx, ["-C", root, "diff", "HEAD", "--name-only", ...scope]), await gitWork(ctx, ["-C", root, "ls-files", "--others", "--exclude-standard", ...scope])];
+    return [...new Set(lists.flatMap((list) => list.split("\0")).filter(Boolean))].sort();
+  } catch {
+    // The save itself is done; not being able to look around does not undo it.
+    return [];
+  }
+}
+
+export function outsideText(files) {
+  if (!files.length) return [];
+  const more = files.length > OUTSIDE_SHOWN ? ` 等 ${files.length} 个` : "";
+  return [`文件夹外还有没提交的：${files.slice(0, OUTSIDE_SHOWN).join("、")}${more}。是你改的，现在就 git commit 这几个路径并按授权推送；不是你改的别动。`];
+}
+
 export async function saveWork(ctx, id, message = "") {
   if (!ctx.policy.workDir) return { ok: true, text: "没有配置 workDir。" };
   return withGitLock(ctx, async () => {
     const warning = await commitPaths(ctx, [id], [], message || `保存事项 ${id} 的进展和决定`);
     rmSync(path.join(pendingDir(ctx), id), { force: true });
     const sizes = sizeWarnings(ctx, load(ctx.root, id));
-    return { ok: !warning, text: [warning || "已保存并推送。", ...sizes].join("\n") };
+    return { ok: !warning, text: [warning || "已保存并推送。", ...sizes].join("\n"), outside: await outsideWork(ctx) };
   });
 }
 

@@ -10,4 +10,4 @@ report 的字段可省：status、facts、drop、next、ask、finish；不用 wa
 
 他说「换个新对话」就 affair renew，这一轮说完插件换；他没说不换。
 
-提到以前的事先 history 查，查不到问他。外部单子按开场模板写链接。写给他的话用「我」「你」，不用「叫醒、校验、读数、会话、agent」。README 写印象、决定和入口，细节放同目录其他文档，改后 affair save；不自己跑 git。
+提到以前的事先 history 查，查不到问他。外部单子按开场模板写链接。写给他的话用「我」「你」，不用「叫醒、校验、读数、会话、agent」。README 写印象、决定和入口，细节放同目录其他文档，改后 affair save；文件夹外的文档自己改了，当轮自己提交。
