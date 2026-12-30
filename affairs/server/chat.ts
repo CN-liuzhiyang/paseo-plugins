@@ -10,6 +10,7 @@ import { ASK_KIND, ASK_VERSION, LINE_KIND, LINE_VERSION, type Segment } from "..
 import { modeOf } from "./lib/mode.mjs";
 import { localParts } from "./lib/time.mjs";
 import { costIncrement } from "./lib/drive.mjs";
+import { nudgeText, sentByPlugin } from "./lib/nudge.mjs";
 
 // The chat of an affair is a real session of the model (made in the affair's workspace, here). This file keeps it:
 // makes it when there is none (or replaces one that has failed, or is too long and cold), listens to it so that what he
@@ -406,8 +407,8 @@ export function createChats(deps: ChatDeps) {
   async function hearItem(id: string, chatId: string, item: any, at = "", strict = false) {
     if (!item) return;
     if (item.type === "user_message") {
-      if (["affair-flow:", "affair-chat:"].some((prefix) => asText(item.messageId ?? item.clientMessageId).startsWith(prefix))) return;
       const text = asText(item.text).trim();
+      if (sentByPlugin(deps.state(id), { messageId: asText(item.messageId ?? item.clientMessageId), text, at })) return;
       if (text) heard.add(chatId);
       if (text) {
         const result = await ops.hear(ctx, id, text, { messageId: asText(item.messageId) || asText(item.clientMessageId), at }).catch((error: unknown) => {
@@ -643,27 +644,10 @@ export function createChats(deps: ChatDeps) {
     const handle = paseo.agents.ref(s.chatId);
     const seen = (await handle.refresh())?.agent;
     if (!seen || seen.archivedAt || ["running", "initializing"].includes(seen.status)) return;
-    let text;
-    if (ready?.reason === "flow-answer") text = answeredText(s, ready.question);
-    else if (!ready && key === dueKey) text = `到点了：${next?.waitingFor || "登记的下次时间"}。先 brief --chat，按进展里写的做，做完 report 登记下一次。`;
-    else if (!ready && waiting) text = `提醒他：${s.title}还有问题待答。用一两句话提醒，不重复整张卡；先做不依赖答案的步骤。`;
-    else {
-      text = `接着推「${s.title}」：先看 README 的步骤，做下一步；做不了就用 affair ask 请他拍板。`;
-      if (ready?.reason === "created") text += "先写步骤和估算，请他批额度。";
-      if (ready?.reason === "answered") text += answeredText(s, ready.question);
-    }
+    const text = nudgeText(s, ctx.policy, { ready, due: key === dueKey ? next : null, waiting });
     await handle.send(text, { messageId: `affair-chat:${id}:${key}`, activeTurnBehavior: "steer" });
-    deps.write(id, [{ kind: "drive.told", key, agentId: s.chatId }]);
-  }
-
-  /** His answer goes into the nudge word for word (he sees what the chat sees); the chat still reads brief for the rest. */
-  function answeredText(s: any, qid?: string) {
-    const a = s.lines.findLast((l: any) => l.kind === "answered" && (!qid || l.id === qid));
-    const q = a && s.asks.find((x: any) => x.id === a.id);
-    if (!a?.answer) return "他刚答了问题，先读新的答案。";
-    const said = String(a.answer).replace(/\s+/g, " ").trim().slice(0, 300);
-    const start = q?.button && q.starts ? `按选中的版本准备好流程输入后，用 affair flow ${s.id} ${q.starts.flow} --chain --answer ${q.id} 起流程。` : "";
-    return `他刚答了${q?.title ? `「${q.title}」` : "问题"}：${said}。先 brief --chat 看全貌再做。${start}`;
+    // Kept with its words: they can be his choice alone, and must not be heard as something he typed.
+    deps.write(id, [{ kind: "drive.told", key, agentId: s.chatId, text }]);
   }
 
   async function stop() {

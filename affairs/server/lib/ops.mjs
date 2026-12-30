@@ -24,6 +24,7 @@ import * as workspace from "./workspace.mjs";
 import { loadPolicy, defaultRoot } from "./policy.mjs";
 import { modeOf, modeText } from "./mode.mjs";
 import { budgetGate, budgetText } from "./drive.mjs";
+import { nudgeWhy } from "./nudge.mjs";
 
 // The operations behind the `affair` command and the plugin. Every one reads the log, appends to it and then makes
 // Paseo (schedule, workspace) agree; the replies are the sentences a person may read.
@@ -1561,13 +1562,15 @@ function flowLines(s, now, tz) {
   ];
 }
 
+const titled = (asks, id) => { const q = asks.find((a) => a.id === id); return q?.title ? `「${q.title}」` : ""; };
+
 /** One line of the log as the chat session reads it: what was said, by whom, with the number it can point to. */
-function lineForChat(l, now, tz) {
+function lineForChat(l, now, tz, asks = []) {
   const time = stamp(l.at, now, tz);
   if (l.kind === "said") return `- #${l.seq} ${time} ${l.by === "user" ? "他说" : "看一眼记的"}：「${l.text}」${l.via && l.via !== "chat-session" ? `（${l.via}）` : ""}`;
   if (l.kind === "note" && l.by === "chat") return `- #${l.seq} ${time} 你记下：${l.text}`;
   if (l.kind === "report" && l.verdict !== "rejected" && l.entry) return `- #${l.seq} ${time} ${l.from === "chat" ? "你交回" : "看一眼的结果"}：${l.entry}`;
-  if (l.kind === "answered") return `- #${l.seq} ${time} 他答了问题 ${l.id}：「${l.answer}」`;
+  if (l.kind === "answered") return `- #${l.seq} ${time} 他答了问题 ${l.id}${titled(asks, l.id)}：「${l.answer}」`;
   if (l.kind === "asked") return `- #${l.seq} ${time} 问了他：${l.title}`;
   if (l.kind === "status") return `- #${l.seq} ${time} ${l.status === "watching" ? "接着盯" : l.status === "done" ? "办完了" : "不盯了"}`;
   return null;
@@ -1595,7 +1598,7 @@ async function briefChat(ctx, s) {
       news.push(`- #${l.seq} ${stamp(l.at, now, tz)} 他强制关闭了问题 ${l.id}${q ? `「${q.title}」` : ""}：没有回答，也没通知你。别当成答过或同意，要不要再问由你定。`);
       continue;
     }
-    const text = lineForChat(l, now, tz);
+    const text = lineForChat(l, now, tz, s.asks);
     if (text) news.push(l.kind === "answered" && l.button ? `${text}（版本卡按钮授权，用 --chain --answer ${l.id} 起流程）` : text);
     else if (l.kind === "wake.end" && l.state === "failed") news.push(`- #${l.seq} ${stamp(l.at, now, tz)} 这次没看成：${String(l.error ?? "没有说明").slice(0, 80)}`);
   }
@@ -1606,12 +1609,14 @@ async function briefChat(ctx, s) {
   const freshSteps = driving || s.lines.some((l) => l.seq > cut && ["read", "watch.read"].includes(l.kind) && l.steps);
   const freshWarning = s.notes.some((n) => n.seq > cut) && staleLine(s, now).length > 0;
   const responsibility = responsibilityLines(ctx, s);
-  const text = responsibility.length || content.length || freshSteps || freshWarning ? [
+  const why = nudgeWhy(s, ctx.policy, now, cut);
+  const text = responsibility.length || why.length || content.length || freshSteps || freshWarning ? [
     `# 事项 ${s.id}：${s.title}`,
     ...responsibility,
     `现在：${s.nowText || "还没看过"}　在等：${s.next?.waitingFor || "还没定"}`,
     ...staleLine(s, now), ...stepLines(s, now, ctx.policy),
     ...(driving ? [`方式：我来推。${budgetText(ctx, s)}`] : []),
+    ...why,
     "## 上次读完以后新的", ...content,
     ...(asks.some((q) => q.seq > cut) ? ["## 没答的问题", ...asks.map((q) => `- ${q.id} ${q.title}（${q.options.join("、")}）`)] : []),
     ...flowLines(s, now, tz), ...await resumableLines(ctx, s),
