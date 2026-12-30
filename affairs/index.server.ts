@@ -8,6 +8,7 @@ import { makeCtx } from "./server/lib/ops.mjs";
 import { settingsDefinition } from "./shared/settings";
 import { answerRpc, dismissRpc, fileRpc, listRpc, panelRpc, resumeFlowRpc } from "./shared/rpc";
 import type { PanelData } from "./shared/panel";
+import { decideRpc, decisionsRpc, togetherRpc } from "./shared/rpc";
 import { createEngine, type Deliver, type PaseoLike } from "./server/engine";
 import { orchCommand, orchLogDir, wakeLostRuns } from "./server/lib/flows.mjs";
 import { projectContext } from "./server/lib/project-context.mjs";
@@ -41,11 +42,17 @@ export default function contribute(server: PluginServerContext) {
   const offOpen = server.before("agent.session_open", ({ request }) => dispatchOpen(dispatchContext, request));
 
   server.handle(listRpc, () => ({ items: engine?.affairs() ?? [] }));
+  server.handle(decisionsRpc, () => {
+    if (!engine) throw new Error("事项还没准备好");
+    return { groups: engine.decisions() };
+  });
+  server.handle(decideRpc, ({ affairId, choices }) => engine?.decide(affairId, choices) ?? { ok: false, text: "事项还没准备好" });
+  server.handle(togetherRpc, ({ affairId, choices }) => engine?.together(affairId, choices) ?? { ok: false, text: "事项还没准备好" });
   server.handle(panelRpc, ({ workspaceId }) => ({ panel: (engine?.panel(workspaceId) ?? null) as PanelData | null }));
   server.handle(fileRpc, ({ workspaceId, name }) => engine?.file(workspaceId, name) ?? { ok: false, kind: "other" as const, mime: "", size: 0, truncated: false, path: "" });
-  server.handle(answerRpc, async ({ affairId, askId, text, button }) => {
+  server.handle(answerRpc, async ({ affairId, askId, text, button, version }) => {
     if (!engine) return { ok: false, text: "事项还没准备好" };
-    return engine.answered(affairId, askId, text, button);
+    return engine.answered(affairId, askId, text, button, version);
   });
   server.handle(dismissRpc, async ({ affairId, askId }) => {
     if (!engine) return { ok: false, text: "事项还没准备好" };

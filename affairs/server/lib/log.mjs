@@ -382,6 +382,8 @@ export function fold(lines, policy = { watchKinds: ["gcp"] }) {
       case "asked":
         if (l.for === "breaker") s.breaker = true;
         s.asks.push({ id: String(l.id), title: String(l.title ?? ""), line: String(l.line ?? ""), options: Array.isArray(l.options) ? l.options.map(String) : [], runs: l.runs ?? {}, starts: l.starts ?? null, proposal: l.proposal ?? null, allowOther: l.allowOther !== false, for: l.for ?? "", recommend: l.recommend ?? "", why: l.why ?? "", push: l.push, at: l.at, seq: l.seq, state: "open", answer: "", answeredAt: null, via: "" });
+        if (l.batch === true) s.asks.at(-1).batch = true;
+        if (l.dependsOn) s.asks.at(-1).dependsOn = String(l.dependsOn);
         if (String(l.for ?? "").startsWith("down:") && s.watches[l.for.slice(5)]) s.watches[l.for.slice(5)].downAsked = true;
         break;
       case "answered": {

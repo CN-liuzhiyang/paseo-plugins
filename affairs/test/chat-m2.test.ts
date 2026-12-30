@@ -499,6 +499,19 @@ async function askOne(s: ReturnType<typeof setup>, id: string) {
   await s.engine.runEnded({ to: id, status: "succeeded", text: "ok", agentId: "a1" });
 }
 
+test("the chat's card is told what the progress panel is told: which choice is recommended, and the reason once", async () => {
+  const s = setup();
+  const id = await start(s);
+  append(s.w.root, id, [
+    { kind: "asked", id: `${id}-1`, title: "先做哪个", line: "两个都行。\n推荐：乙。改动小。", options: ["甲", "乙"], recommend: "乙" },
+    { kind: "asked", id: `${id}-2`, title: "读不到", line: "处理好了点一下。", options: ["好了", "不用盯了"] },
+  ], { now: s.w.now() });
+  await s.engine.scan(id);
+  const [one, two] = lines(s).filter((d) => d.item.kind === "affair-ask").map((d) => d.item.data);
+  assert.deepEqual([one.body, one.recommend, one.advice], ["两个都行。", "乙", "改动小。"]);
+  assert.ok(!("recommend" in two) && !("body" in two));
+});
+
 test("a question is drawn once as a card with its buttons; answered, the same place becomes the line of his answer", async () => {
   const s = setup();
   const id = await start(s);

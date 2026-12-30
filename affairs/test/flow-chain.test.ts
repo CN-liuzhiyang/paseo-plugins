@@ -160,7 +160,9 @@ test("a version-card button notifies the main chat and starts exactly one chain 
   await chat.tellDrive(ID);
   await chat.tellDrive(ID);
   assert.equal(sent.length, 1);
-  assert.ok(sent[0].includes(`affair flow ${ID} ${FLOW} --chain --answer ${q.id}`));
+  assert.equal(sent[0], w.state().asks[0].answer);
+  const brief = await ops.brief(w.main(), ID, { chat: true });
+  assert.ok(brief.text.includes(`affair flow ${ID} ${FLOW} --chain --answer ${q.id}`), brief.text);
   await chat.stop();
 
   w.put([{ kind: "chat.turn", agentId: CHAT }]);

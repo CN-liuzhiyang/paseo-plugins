@@ -5,7 +5,19 @@ import { segmentSchema } from "./card";
 // are references the person can open.
 
 const text = z.object({ text: z.string(), parts: z.array(segmentSchema).optional() });
-const ask = z.object({ id: z.string(), title: z.string(), line: z.string(), options: z.array(z.string()) });
+const ask = z.object({
+  id: z.string(), title: z.string(), line: z.string(), options: z.array(z.string()),
+  /** The line in two: the statement, and the reason `affair ask` put after the name of the recommended choice. */
+  body: z.string().optional(),
+  advice: z.string().optional(),
+  recommend: z.string().optional(),
+  /** When it was asked: "昨天 16:34 问". */
+  asked: z.string().optional(),
+  /** Set when it can be answered together with others: what he read, so a changed question is not answered blind. */
+  version: z.string().optional(),
+  /** Why it has to be answered by itself. */
+  alone: z.string().optional(),
+});
 const source = z.object({ label: z.string(), status: z.string().optional(), full: z.string().optional(), at: z.string().optional(), href: z.string().nullable().optional(), tone: z.enum(["ok", "bad"]).optional() });
 const material = z.object({
   /** The name in the folder (to ask for it). */

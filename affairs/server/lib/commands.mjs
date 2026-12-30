@@ -17,7 +17,7 @@ export function commandCard(command = "affair", id = "<编号>") {
     `${command} here [--cwd D] / attach ${id}：从项目进来接手一件事。`,
     `${command} mode ${id} watch|drive --said-seq N：按他的原话切换盯或推。`,
     `${command} budget ${id} USD [--until YYYY-MM-DD] --said-seq N：记他批的额度。`,
-    `${command} ask ${id} --file F.json：带选项、推荐和理由请他拍板。`,
+    `${command} ask ${id} --file F.json：带选项、推荐和理由请他拍板。仅无授权、相互独立的偏好题可写 batch:true 合并答复。`,
     `${command} dispatch ${id} --contract F --provider P：核额度，取 MCP 派活参数。`,
     `${command} env ${id} [--remove]：搭建或拆掉代码环境。`,
     `${command} help [命令]：命令卡或完整用法。`,
@@ -27,7 +27,7 @@ export function commandCard(command = "affair", id = "<编号>") {
 const usage = {
   mode: "mode <编号> watch|drive --said-seq N：只有他说过的原话能切换。推的事不排看一眼，切回盯才恢复。",
   budget: "budget <编号> <美元> [--until YYYY-MM-DD] --said-seq N：数字、截止日必须在他那句原话里；额度是累计上限，重新批不会清零花费。",
-  ask: 'ask <编号> --file F.json：{title,line,options:[选项,...],recommend:选项,why:理由,push?:true,budget?:true,starts?:{flow:"流程名",options:[会起流程的选项,...]}}。他点了 starts.options 里的一项，主对话用 flow <编号> <流程> --chain --answer <问题编号> 起流程并沿用授权到发布确认卡。budget:true 是额度卡：至少一个选项写明金额（如「批准，额度 $3」），他点了那个选项就记为批准的额度，不用再说一遍。只有当前主对话和 attach 过的会话能开；看一眼走 report。',
+  ask: 'ask <编号> --file F.json：{title,line,options:[选项,...],recommend:选项,why:理由,push?:true,batch?:true,dependsOn?:要先定的那题编号,budget?:true,starts?:{flow:"流程名",options:[会起流程的选项,...]}}。他点了 starts.options 里的一项，主对话用 flow <编号> <流程> --chain --answer <问题编号> 起流程并沿用授权到发布确认卡。budget:true 是额度卡：至少一个选项写明金额（如「批准，额度 $3」），他点了那个选项就记为批准的额度，不用再说一遍。只有当前主对话和 attach 过的会话能开；看一眼走 report。',
   dispatch: "dispatch <编号> --contract F [--provider p/model] [--thinking T] [--mode M] [--title T] [--cwd D]：只有推事项的当前主对话可用，先批额度；只记录核对结果并返回参数，不创建会话。由主对话原样调用 Paseo MCP create_agent，保留事项标签和 subscribe:true；创建时再次核额度，子会话完全空闲时 daemon 发完成通知。title 缺省用契约文件名（去扩展名），拼接后截到 60 字以内。指定目录时先建工作区。",
   env: "env <编号> [--remove]：每个 git 项目让 Paseo 建 affair/<编号> 工作树（挂在原项目下，不新增项目），联接已有依赖，不安装；svn 副本问他。拆时先拆目录联接，未合并分支保留。",
   new: "new --title T [--id short-name] [--goal G] [--said -|--file F] [--readme-file FILE] [--link kind:ref（可多次）] [--project key（可多次）] [--domain personal|family] [--deadline T] [--role R] [--no-wait]\n没有单号关联时必须给 --id：2–40 个小写字母、数字或连字符，字母开头。主对话创建时自动记录来源事项和对话，不改来源事项。--readme-file 是初始说明（需要 workDir），--file 仍是原话；创建后只保存该事项和 INDEX 并推送。建项或初始保存失败后，原调用者撤除故障，重复相同 new 请求恢复。补保存时文档已变化则拒绝且不覆盖，请子事项主对话核对后 save；不开放来源对话的通用子事项写权限。首次创建和保存已完成则相同请求只回执，不重建或重存。已有事项不覆盖 README；成功后被停掉的事项不能由来源对话重开。",

@@ -38,6 +38,18 @@ export function whenOf(ms, now, tz) {
   return minutes < 60 ? `${minutes} 分钟前` : clock(ms, tz);
 }
 
+/** When a question was asked, with how many days ago once it is older than yesterday: "12-14 14:29 · 2 天前". */
+export function askedOf(at, now, tz) {
+  const ms = Date.parse(at);
+  if (!Number.isFinite(ms)) return "";
+  const day = dayWord(ms, now, tz);
+  if (!day) return `${whenOf(ms, now, tz)} 问`;
+  const p = localParts(ms, tz);
+  const t = localParts(now, tz);
+  const days = Math.round((Date.UTC(t.y, t.mo - 1, t.d) - Date.UTC(p.y, p.mo - 1, p.d)) / 86_400_000);
+  return `${day}${clock(ms, tz)} 问${days > 1 ? ` · ${days} 天前` : ""}`;
+}
+
 /** The whole time, to the second, with the weekday: "11-03 周二 16:00:48". */
 export function fullTime(ms, tz) {
   const p = localParts(ms, tz);

@@ -30,6 +30,10 @@ export const askSchema = z.object({
   title: z.string(),
   line: z.string(),
   options: z.array(z.string()),
+  /** As on the progress panel (shared/panel.ts); a card drawn by an older version has none of them. */
+  body: z.string().optional(),
+  advice: z.string().optional(),
+  recommend: z.string().optional(),
 });
 
 export type Ask = z.output<typeof askSchema>;

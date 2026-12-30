@@ -9,7 +9,7 @@ import * as readers from "./lib/readers.mjs";
 import { stepFields } from "./lib/steps.mjs";
 import { localParts } from "./lib/time.mjs";
 import { linkOf, rowsOf, say } from "./lib/view.mjs";
-import { materialFile, panelOf } from "./lib/panel.mjs";
+import { askOf, materialFile, panelOf } from "./lib/panel.mjs";
 import { primaryLink, linkContext, partsOf, withUrls } from "./lib/links.mjs";
 import * as schedule from "./lib/schedule.mjs";
 import { archiveWorkspace, ensureProject, titleOf, workspaceLabelMissing } from "./lib/workspace.mjs";
@@ -160,7 +160,7 @@ export function createEngine(deps: EngineDeps) {
     const lc = linksOf(s);
     return {
       rows: (rowsOf(s, now, ctx.policy, { flowNow: ctx.flowNow }) as Row[]).map((r) => { const parts = partsOf(r.text, lc); return parts ? { ...r, parts } : r; }),
-      asks: s.asks.filter((a: { state: string }) => a.state === "open").map((a: { id: string; title: string; line: string; options: string[] }) => ({ id: a.id, title: a.title, line: a.line, options: a.options })),
+      asks: s.asks.filter((a: { state: string }) => a.state === "open").map((a: any) => askOf(a, now, ctx.policy.tz)),
     };
   }
 
@@ -513,6 +513,9 @@ export function createEngine(deps: EngineDeps) {
 
   return {
     start, stop, scan, scanAll, view, panel, file, affairs, runEnded, readPass,
+    decisions: () => ops.decisions(ctx),
+    decide: (id: string, choices: { id: string; version: string; text: string }[]) => ops.decide(ctx, id, choices),
+    together: (id: string, choices: { id: string; version: string; text: string }[]) => ops.answerTogether(ctx, id, choices),
     resumeFlow: async ({ affairId, runId, expect }: { affairId: string; runId: string; expect: string }) => {
       const result = await ops.resumeFlow(ctx, affairId, { runId, expect });
       await scan(affairId);
@@ -522,7 +525,7 @@ export function createEngine(deps: EngineDeps) {
     settle: async () => {
       while (lookWork.size) await Promise.all([...lookWork]);
     },
-    answered: async (id: string, qid: string, text: string, button = false) => ops.answer(ctx, id, qid, text, "panel", { button }),
+    answered: async (id: string, qid: string, text: string, button = false, version = "") => ops.answer(ctx, id, qid, text, "panel", { button, version }),
     /** His 关闭 on a card: recorded for the chat's next brief, the chat itself is not woken. */
     dismissed: async (id: string, qid: string) => {
       const result = await ops.dismiss(ctx, id, qid, "panel");
