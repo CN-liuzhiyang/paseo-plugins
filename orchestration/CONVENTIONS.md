@@ -571,7 +571,7 @@ schema 待在一起（R1）。现在的角色正文都是空的，因为它们�
 在 `paseo provider models claude` 里是两个独立的 id；`claude-sonnet-5-5` 的普通 id 本身就是 1M
 （看 `contextWindowMaxTokens`），没有 `[1m]` 版。`worker` 要 1M（2026-09-23 决定：200K 在真实任务里经常不够），
 2026-10-16 换成 `claude-sonnet-5-5` 后用普通 id 即可。2026-12-22 升到 Sonnet 5.6（`planner` 同日升 Opus 5.6）：5.6 还不在 fork 的模型清单里，是靠 `~/.paseo/config.json` 的
-`additionalModels` 补进来的。补的时候要把档位和窗口写全（`thinkingOptions` 含 `xhigh`、`contextWindowMaxTokens: 1000000`、
+`additionalModels` 补进来的。2026-12-30 `worker` 改用 `claude/opus@latest`、`medium`。补的时候要把档位和窗口写全（`thinkingOptions` 含 `xhigh`、`contextWindowMaxTokens: 1000000`、
 `defaultThinkingOptionId: "medium"`），只写 id 和 label 的话，Paseo 只给 low / medium / high / max 四档，钉 `xhigh` 的角色会过不了
 roster 检查。普通 id 本身就是 1M，不要写 `[1m]`。每台跑流程的机器都要有这两条。
 
