@@ -15,6 +15,7 @@ export function OrchestrationSettings(_props: PluginSurfaceProps) {
   const [logDir, setLogDir] = useState<string | null>(null);
   const [orchPath, setOrchPath] = useState<string | null>(null);
   const [stale, setStale] = useState<string | null>(null);
+  const [pushTo, setPushTo] = useState<string | null>(null);
   const revision = settings.status === "ready" ? settings.revision : null;
 
   useEffect(() => {
@@ -54,9 +55,10 @@ export function OrchestrationSettings(_props: PluginSurfaceProps) {
   const draftLogDir = logDir ?? settings.values.logDir;
   const draftOrch = orchPath ?? settings.values.orchPath;
   const draftStale = stale ?? String(settings.values.staleMinutes);
+  const draftPush = pushTo ?? settings.values.pushTo;
   const minutes = Number(draftStale);
   const staleError = Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440 ? null : "填 1 到 1440 之间的整数";
-  const dirty = draftLogDir !== settings.values.logDir || draftOrch !== settings.values.orchPath || draftStale !== String(settings.values.staleMinutes);
+  const dirty = draftLogDir !== settings.values.logDir || draftOrch !== settings.values.orchPath || draftStale !== String(settings.values.staleMinutes) || draftPush !== settings.values.pushTo;
 
   return (
     <>
@@ -107,18 +109,27 @@ export function OrchestrationSettings(_props: PluginSurfaceProps) {
             onChangeText={setStale}
             error={staleError}
           />
+          <SettingsInput
+            key={`push-${revision}`}
+            label="流程叫了 AI 时发到哪"
+            hint="流程出问题会叫起负责它的对话。填了这里，那个对话处理完就把原因、花费和结论发过去；流程没叫 AI 就不发。写法是 渠道:地址，例如 popo:p2p:某人的邮箱。留空不发。"
+            initialValue={settings.values.pushTo}
+            placeholder="popo:p2p:someone@example.com"
+            onChangeText={setPushTo}
+          />
           <SettingsAction
             label={settings.saveError ?? (dirty ? "改完要保存才生效" : "没有未保存的修改")}
             actionLabel={settings.saving ? "正在保存…" : "保存"}
             disabled={!dirty || staleError !== null || settings.saving}
             onPress={() => {
               void settings
-                .save({ ...settings.values, logDir: draftLogDir.trim(), orchPath: draftOrch.trim(), staleMinutes: minutes }, settings.revision)
+                .save({ ...settings.values, logDir: draftLogDir.trim(), orchPath: draftOrch.trim(), staleMinutes: minutes, pushTo: draftPush.trim() }, settings.revision)
                 .then((saved) => {
                   if (!saved) return;
                   setLogDir(null);
                   setOrchPath(null);
                   setStale(null);
+                  setPushTo(null);
                 });
             }}
           />

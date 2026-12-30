@@ -20,6 +20,9 @@ export const settingsDefinition = defineSettings({
     orchPath: z.string().default(""),
     // Put a live card for each run into the conversation of the Paseo agent that started it.
     cards: z.boolean().default(true),
+    // Where to say that a flow woke the session in charge of it, once that session is done: `channel:address`,
+    // e.g. `popo:p2p:<address>`. Empty sends nothing.
+    pushTo: z.string().default(""),
   }),
 });
 

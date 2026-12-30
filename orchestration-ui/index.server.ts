@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { approvalConversationRpc, listFlowsRpc, listRunsRpc, queryRunsRpc, readCardRpc, readRunRpc, resultSummaryRpc, runHistoryRpc, statusRpc, RUN_ID, type CardsState } from "./shared/rpc";
@@ -9,12 +11,14 @@ import { defaultHome, resolveLogDir } from "./server/logdir";
 import { createRunIndex, readRun } from "./server/runs";
 import { createRunQuery, emptyQuery } from "./server/query";
 import { approvalConversation } from "./server/approval";
+import { createWokenPush, type WokenDeps } from "./server/woken";
 
 // Read-only toward the runs: this side lists and reads <logDir>/runs/*.jsonl and nothing else.
 // It starts no runs, answers no gates, and writes no files. The one thing it writes is a card
 // per run into the timeline of the Paseo agent that started it (daemon memory, see server/cards.ts).
+// With `pushTo` set it also sends what a woken session found to that channel (server/woken.ts).
 
-const DEFAULTS: Settings = { logDir: "", staleMinutes: 15, orchPath: "", cards: true };
+const DEFAULTS: Settings = { logDir: "", staleMinutes: 15, orchPath: "", cards: true, pushTo: "" };
 
 const NO_TIMELINE =
   "这个 Paseo 没有给插件 server 提供 server.paseo（目前只有 fork 版有），插件没法往对话里贴卡片。列表和流程视图照常可用。";
@@ -71,6 +75,32 @@ export default function contribute(server: PluginServerContext) {
     }
   };
   void applySettings();
+
+  // COMPAT(server.deliver): fork-only, like server.paseo.
+  const deliver = (server as PluginServerContext & { deliver?: WokenDeps["deliver"] }).deliver?.bind(server);
+  if (paseo && deliver) {
+    const woken = createWokenPush({
+      pushTo: async () => (await current()).pushTo,
+      ledger: async () => {
+        const { resolved } = await where();
+        if (!resolved.ok) return "";
+        return readFile(path.join(resolved.info.logDir, "steward", "ledger.jsonl"), "utf8").catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return "";
+          throw error;
+        });
+      },
+      tail: async (agentId, limit) => (await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit })).entries,
+      usage: async (agentId) => {
+        const agent = (await paseo.agents.ref(agentId).refresh())?.agent;
+        return { model: agent?.model ?? null, usd: agent?.lastUsage?.totalCostUsd ?? null };
+      },
+      deliver,
+      log,
+    });
+    server.on("agent.turn_started", (event) => void woken.turnStarted(event.agent.id).catch((error: unknown) => log(`cost before a turn: ${String(error)}`)));
+    server.on("agent.turn_ended", (event) => void woken.turnEnded(event).catch((error: unknown) => log(`saying what a woken session found: ${String(error)}`)));
+  }
+
   const unsubscribe = settings.subscribe(() => applySettings());
 
   server.handle(listRunsRpc, async ({ limit }) => {
