@@ -4,12 +4,13 @@ import { primaryLink, hrefOf, linkify, parseLink, partsOf } from "./links.mjs";
 import { CLIP_CHARS, FULL_CHARS, clip } from "./clip.mjs";
 import { counts } from "./limits.mjs";
 import { cardOf, sentOf, stamp } from "./view.mjs";
-import { eventsOf, shownName, whenOf } from "./events.mjs";
+import { askedOf, eventsOf, shownName, whenOf } from "./events.mjs";
 import { SAME_SPOT_TEXT, sameSpotAgain, canResume, endedAfterNow, sentenceOf, spanText, usdText } from "./flows.mjs";
 import { listReaders } from "./readers.mjs";
 import { modeOf, modeText } from "./mode.mjs";
 import { budgetOf, budgetText } from "./drive.mjs";
 import { stepLines, stepsOf, workReadme } from "./steps.mjs";
+import { aloneWhy, batchAllowed, versionOf } from "./together.mjs";
 
 // The progress panel draws its status, sources, steps and history from the affair's log and files.
 
@@ -263,6 +264,21 @@ export function whatOf(state, policy) {
   return text ? { text, path: slashed(file) } : undefined;
 }
 
+/**
+ * One open question as the panel and the chat draw it. The reason is split off only where `affair ask` itself joined it on;
+ * the recommended choice is named by `recommend`, never guessed from the order.
+ */
+export function askOf(q, now, tz) {
+  const joined = `\n推荐：${q.recommend}。`;
+  const at = q.recommend ? q.line.lastIndexOf(joined) : -1;
+  return {
+    id: q.id, title: q.title, line: q.line, options: q.options,
+    ...(at >= 0 ? { body: q.line.slice(0, at), advice: q.line.slice(at + joined.length) } : {}),
+    ...(q.options.includes(q.recommend) ? { recommend: q.recommend } : {}),
+    asked: askedOf(q.at, now, tz),
+  };
+}
+
 export function panelOf(root, state, now, policy, lc, { trouble = "", budget = "", flowNow = new Map(), sessions = /** @type {any[]} */ ([]) } = {}) {
   const card = cardOf(state, now, policy, { budget, trouble });
   const { labelOf } = namesOf(policy, state, lc);
@@ -283,7 +299,7 @@ export function panelOf(root, state, now, policy, lc, { trouble = "", budget = "
     sessions: sessionsOf(state, sessions),
     open: card.open,
     mood: moodOf(state, asks.length > 0, Boolean(trouble), Boolean(budget)),
-    asks: asks.map((a) => ({ id: a.id, title: a.title, line: a.line, options: a.options })),
+    asks: asks.map((a) => ({ ...askOf(a, now, policy.tz), ...(batchAllowed(policy, state) ? aloneWhy(a, asks) ? { alone: aloneWhy(a, asks) } : { version: versionOf(state, a) } : {}) })),
     flow: flowBlockOf(state, now, flowNow),
     waiting: withParts(card.waiting, lc),
     now: withParts(card.now, lc),

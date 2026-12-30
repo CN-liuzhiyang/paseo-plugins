@@ -25,6 +25,7 @@ import { loadPolicy, defaultRoot } from "./policy.mjs";
 import { modeOf, modeText } from "./mode.mjs";
 import { budgetGate, budgetText } from "./drive.mjs";
 import { nudgeWhy } from "./nudge.mjs";
+import { aloneWhy, batchAllowed, ENDS, versionOf } from "./together.mjs";
 
 // The operations behind the `affair` command and the plugin. Every one reads the log, appends to it and then makes
 // Paseo (schedule, workspace) agree; the replies are the sentences a person may read.
@@ -215,6 +216,10 @@ export async function ask(ctx, ref, data) {
   if (!data || typeof data.title !== "string" || !data.title.trim() || typeof data.line !== "string" || !Array.isArray(data.options) || data.options.length < 2 || data.options.some((o) => typeof o !== "string" || !o.trim()) || !data.options.includes(data.recommend) || typeof data.why !== "string" || !data.why.trim()) return fail("问题要有 title、line、至少两个 options、其中一项 recommend 和理由 why。");
   const secret = refuseSecret(JSON.stringify(data));
   if (secret) return secret;
+  if (data.batch === true && (data.budget || data.starts || data.push || data.dependsOn || data.runs || data.proposal || data.for ||
+      !independent({ ...data, line: [data.line, data.why].join(" ") }))) return fail("仅独立、无授权的普通选择可合并。请去掉 batch 单独提问。");
+  const first = data.dependsOn === undefined ? null : s.asks.find((a) => a.id === data.dependsOn && a.state === "open");
+  if (first === undefined) return fail("dependsOn 要写这件事里另一道还没答的题的编号。");
   // A budget card is granted by his click on an option carrying the amount, as surely as by his typed words.
   if (data.budget === true && !data.options.some((o) => AMOUNT.test(o))) return fail("额度卡至少要有一个写明金额的选项，例如「批准，额度 $3」。");
   let starts;
@@ -230,10 +235,92 @@ export async function ask(ctx, ref, data) {
   const [asked] = write(ctx, s.id, (lines) => [{
     kind: "asked", id: `${s.id}-${lines.filter((l) => l.kind === "asked").length + 1}`,
     ...askFields(data), ...(starts ? { starts } : {}), ...(data.budget === true ? { for: "budget:ask" } : {}),
-    line: `${data.line}\n推荐：${data.recommend}。${data.why}${authorization}`,
+    ...(data.batch === true ? { batch: true } : {}), ...(first ? { dependsOn: first.id } : {}),
+    line: `${data.line}${first ? `\n要先定「${first.title}」。` : ""}\n推荐：${data.recommend}。${data.why}${authorization}`,
     recommend: data.recommend, why: data.why, push: data.push === true,
   }]);
   return { ok: true, id: asked.id, text: "已请他拍板；先做不依赖答案的步骤。" };
+}
+
+// The author explicitly opts in. Structural checks are mandatory even for a crafted RPC.
+function independent(q) {
+  if (!q || q.batch !== true || q.starts || q.for || q.proposal || q.push || q.dependsOn || Object.keys(q.runs ?? {}).length) return false;
+  return !/不用盯了|先停|批准|授权|额度|付费|费用|[$￥¥]|发布|上线|部署|推送|外发|发送|删除|不可撤|起流程|提交到|合并到|停用|停止|reload|deploy|publish/i.test([q.title, q.line, ...q.options].join(" "));
+}
+
+
+export function decisions(ctx) {
+  return listIds(ctx.root).flatMap(id => {
+    const lines = read(ctx.root, id);
+    const s = fold(lines, ctx.policy);
+    if (s.id !== id || !s.workspaceId || !isOpen(s) || s.system || s.archived) return [];
+    const questions = s.asks.filter(q => q.state === "open").map(q => ({
+      id: q.id, title: q.title, line: q.line, options: q.options, version: versionOf(s, q),
+      batch: !!batchAllowed(ctx.policy, s) && independent(q), recommend: q.recommend,
+    }));
+    const told = new Set(lines.filter(l => l.kind === "drive.told").map(l => l.key));
+    const receipts = lines.filter(l => l.kind === "drive.ready" && l.reason === "decisions")
+      .map(l => ({ ids: l.questions, sent: told.has("ready:" + l.seq), seq: l.seq }));
+    if (!questions.length && !receipts.length) return [];
+    return [{ id, title: s.title, workspaceId: s.workspaceId, questions, receipts: receipts.slice(-5) }];
+  });
+}
+
+// One locked append per affair. A duplicate after a lost RPC reply cannot create a second notification.
+export function decide(ctx, id, choices) {
+  if (byChat(ctx) || byLook(ctx) || !ID.test(id) || !listIds(ctx.root).includes(id) || !Array.isArray(choices) ||
+      !choices.length || choices.length > 50 || new Set(choices.map(c => c.id)).size !== choices.length) return fail("无效的提交。");
+  const batchId = createHash("sha256").update(JSON.stringify(choices.map(c => [c.id, c.version, c.text]))).digest("hex");
+  let replay = false;
+  const saved = write(ctx, id, lines => {
+    if (lines.some(l => l.kind === "drive.ready" && l.batchId === batchId)) { replay = true; return []; }
+    const s = fold(lines, ctx.policy);
+    if (s.id !== id || !s.workspaceId || !batchAllowed(ctx.policy, s)) return [];
+    const answers = [];
+    for (const choice of choices) {
+      const q = s.asks.find(a => a.id === choice.id);
+      if (!independent(q) || q.state !== "open" || versionOf(s, q) !== choice.version ||
+          !q.options.includes(choice.text) || refuseSecret(choice.text)) return [];
+      answers.push({ kind: "answered", id: q.id, answer: choice.text, via: "panel", batchId });
+    }
+    return [...answers, { kind: "drive.ready", reason: "decisions", questions: choices.map(c => c.id), batchId }];
+  });
+  return saved.length || replay ? { ok: true, text: replay ? "已记录，不重复提交。" : "已记录，等待通知。" }
+    : fail("有题目已答、已变更或需单独确认。本组未提交，请重新核对。");
+}
+
+/**
+ * The questions he answered together on the progress panel: his choice or his own words for each, all or none, one telling.
+ * Unlike `decide` the asker need not have declared anything: he read each question and chose for each one.
+ */
+export function answerTogether(ctx, id, choices) {
+  if (byChat(ctx) || byLook(ctx) || !ID.test(id) || !listIds(ctx.root).includes(id) || !Array.isArray(choices) ||
+      !choices.length || choices.length > 50 || new Set(choices.map((c) => c.id)).size !== choices.length) return fail("无效的提交。");
+  const said = choices.map((c) => ({ ...c, text: String(c.text ?? "").trim() }));
+  if (said.some((c) => !c.text)) return fail("有题目还没有答案，这次都没有提交。");
+  for (const c of said) {
+    const secret = refuseSecret(c.text);
+    if (secret) return secret;
+  }
+  const batchId = createHash("sha256").update(JSON.stringify(["together", ...said.map((c) => [c.id, c.version, c.text])])).digest("hex");
+  let replay = false, why = "";
+  const saved = write(ctx, id, (lines) => {
+    if (lines.some((l) => l.kind === "drive.ready" && l.batchId === batchId)) { replay = true; return []; }
+    const s = fold(lines, ctx.policy);
+    if (s.id !== id || !batchAllowed(ctx.policy, s)) { why = "这件事现在不能一起答，请逐题答。"; return []; }
+    for (const c of said) {
+      const q = s.asks.find((a) => a.id === c.id);
+      if (q?.state === "open" && aloneWhy(q, s.asks)) why = `「${q.title}」${aloneWhy(q, s.asks)}`;
+      else if (!q || q.state !== "open" || versionOf(s, q) !== c.version) why = `「${q?.title ?? c.id}」已经处理过或有变化。`;
+      else if (ENDS.test(c.text)) why = `「${q.title}」答「${c.text}」会办完整件事，要单独答。`;
+      if (why) return [];
+    }
+    return [
+      ...said.map((c) => ({ kind: "answered", id: c.id, answer: c.text, via: "panel", batchId, together: said.length })),
+      { kind: "drive.ready", reason: "decisions", questions: said.map((c) => c.id), batchId, together: true },
+    ];
+  });
+  return saved.length || replay ? { ok: true, text: "已记下。" } : fail(`${why}这次都没有提交，请看一眼再交。`);
 }
 
 export function currentSaid(s) {
@@ -717,7 +804,7 @@ export async function note(ctx, ref, input) {
 }
 
 /** @returns {Promise<Result>} */
-export async function answer(ctx, ref, qid, text, via = "chat", { saidSeq = /** @type {string | number} */ (""), button = false } = {}) {
+export async function answer(ctx, ref, qid, text, via = "chat", { saidSeq = /** @type {string | number} */ (""), button = false, version = "" } = {}) {
   if (byLook(ctx)) return lookRefused("替他回答问题");
   // The chat session never gives the answer in words of its own: what answers a question is the person's own press of a
   // button (the plugin does that) or a line of his that the plugin recorded after the question came (--said-seq).
@@ -735,8 +822,9 @@ export async function answer(ctx, ref, qid, text, via = "chat", { saidSeq = /** 
     if (secret) return secret;
   }
   if (!q) return fail(`没有这个问题：${qid}`);
-  if (q.state === "dismissed") return { ok: true, text: say.dismissedAlready() };
-  if (q.state !== "open") return { ok: true, text: say.answeredAlready(q.answer || "收起了") };
+  if (version && (!isOpen(s) || s.chainBroken || s.id !== ref || q.state !== "open" || versionOf(s,q) !== version || !q.options.includes(text))) return fail("该题已答或有变化，请刷新核对。");
+  if (q.state === "dismissed") return { ok: true, already: true, text: say.dismissedAlready() };
+  if (q.state !== "open") return { ok: true, already: true, text: say.answeredAlready(q.answer || "收起了") };
   if (byChat(ctx)) {
     // His own line, said after the question came and not taken back: that line is the answer, word for word.
     const from = s.said.find((m) => m.seq === Number(saidSeq) && !m.undone && m.by === "user" && m.via !== "chat-agent" && m.seq > q.seq);
@@ -746,7 +834,8 @@ export async function answer(ctx, ref, qid, text, via = "chat", { saidSeq = /** 
   const authorizesFlow = button && via === "panel" && !byChat(ctx) && q.starts?.options.includes(text);
   const [saved] = write(ctx, s.id, (lines) => {
     const fresh = fold(lines, ctx.policy);
-    if (fresh.asks.find((a) => a.id === qid)?.state !== "open") return [];
+    const current = fresh.asks.find((a) => a.id === qid);
+    if (current?.state !== "open" || (version && (!isOpen(fresh) || fresh.chainBroken || versionOf(fresh,current) !== version))) return [];
     const entry = { kind: "answered", id: qid, answer: text, via };
     if (!authorizesFlow) return [entry];
     return [
@@ -755,8 +844,9 @@ export async function answer(ctx, ref, qid, text, via = "chat", { saidSeq = /** 
     ];
   });
   if (!saved) {
+    if (version) return fail("该题已答或有变化，请刷新核对。");
     const latest = state(ctx, s.id).asks.find((a) => a.id === qid);
-    return { ok: true, text: latest?.state === "dismissed" ? say.dismissedAlready() : say.answeredAlready(latest?.answer || "收起了") };
+    return { ok: true, already: true, text: latest?.state === "dismissed" ? say.dismissedAlready() : say.answeredAlready(latest?.answer || "收起了") };
   }
   if (q.for.startsWith("budget:") && q.options.includes(text.trim())) {
     const amount = AMOUNT.exec(text);
@@ -798,8 +888,8 @@ export async function dismiss(ctx, ref, qid, via = "panel") {
   if (!r.s) return fail(r.text);
   const q = r.s.asks.find((a) => a.id === qid);
   if (!q) return fail(`没有这个问题：${qid}`);
-  if (q.state === "dismissed") return { ok: true, text: say.dismissedAlready() };
-  if (q.state !== "open") return { ok: true, text: say.answeredAlready(q.answer || "收起了") };
+  if (q.state === "dismissed") return { ok: true, already: true, text: say.dismissedAlready() };
+  if (q.state !== "open") return { ok: true, already: true, text: say.answeredAlready(q.answer || "收起了") };
   write(ctx, r.s.id, [{ kind: "ask.dismiss", id: qid, via }]);
   return { ok: true, text: say.dismissed() };
 }
@@ -1570,7 +1660,7 @@ function lineForChat(l, now, tz, asks = []) {
   if (l.kind === "said") return `- #${l.seq} ${time} ${l.by === "user" ? "他说" : "看一眼记的"}：「${l.text}」${l.via && l.via !== "chat-session" ? `（${l.via}）` : ""}`;
   if (l.kind === "note" && l.by === "chat") return `- #${l.seq} ${time} 你记下：${l.text}`;
   if (l.kind === "report" && l.verdict !== "rejected" && l.entry) return `- #${l.seq} ${time} ${l.from === "chat" ? "你交回" : "看一眼的结果"}：${l.entry}`;
-  if (l.kind === "answered") return `- #${l.seq} ${time} 他答了问题 ${l.id}${titled(asks, l.id)}：「${l.answer}」`;
+  if (l.kind === "answered") return `- #${l.seq} ${time} 他答了问题 ${l.id}${titled(asks, l.id)}：「${l.answer}」${l.together ? "（和别的题一起交的，只算这一题的答复）" : l.batchId ? "（偏好选择，不授予操作权限）" : ""}`;
   if (l.kind === "asked") return `- #${l.seq} ${time} 问了他：${l.title}`;
   if (l.kind === "status") return `- #${l.seq} ${time} ${l.status === "watching" ? "接着盯" : l.status === "done" ? "办完了" : "不盯了"}`;
   return null;
@@ -1587,8 +1677,14 @@ async function briefChat(ctx, s) {
   const cut = s.briefs.chat;
   const handoffs = s.lines.filter((l) => l.kind === "chat.handoff" && l.seq > cut);
   const news = [];
+  // A brief can be read while delivery is delayed. Keep answers available through the first read after delivery.
+  const delivered = new Set(s.lines.filter(l => l.kind === "drive.told" && l.seq <= cut).map(l => l.key));
+  const pending = new Set(s.lines.filter(l => l.kind === "drive.ready" && l.reason === "decisions" && !delivered.has("ready:" + l.seq)).map(l => l.batchId));
   for (const l of s.lines) {
-    if (l.seq <= cut) continue;
+    if (l.seq <= cut) {
+      if (l.kind === "answered" && l.batchId && pending.has(l.batchId)) news.push("同一批答复，别重复做 " + lineForChat(l, now, tz, s.asks));
+      continue;
+    }
     if (l.kind === "said" && (l.by !== "user" || l.via === "chat-session" || s.said.find((m) => m.seq === l.seq)?.undone)) continue;
     if (l.kind === "report" && l.from === "chat") continue;
     if (l.kind === "answered" && l.via === "chat") continue;

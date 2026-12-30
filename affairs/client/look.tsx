@@ -67,7 +67,7 @@ export const Tag = ({ text, c, color }: { text: string; c: Colors; color?: strin
 /** A thin line between rows. */
 export const Rule = ({ c }: { c: Colors }) => <View style={{ height: 1, backgroundColor: c.border, opacity: 0.6, marginVertical: 8 }} />;
 
-/** A choice: the first is the filled one, the rest are outlined. */
+/** A choice: filled when it is the recommended one (or the one thing to press), else outlined. */
 export function ChoiceButton({ text, primary, c, onPress, disabled, picked, dim, testID }: { text: string; primary: boolean; c: Colors; onPress: () => void; disabled?: boolean; picked?: boolean; dim?: boolean; testID: string }) {
   const style: ViewStyle = {
     borderWidth: 1,
@@ -87,12 +87,15 @@ export function ChoiceButton({ text, primary, c, onPress, disabled, picked, dim,
 }
 
 /** The answer in his own words, for when none of the choices fits; it goes the same way a choice does. */
-export function OtherAnswer({ c, onSend, disabled, testID }: { c: Colors; onSend: (text: string) => void; disabled?: boolean; testID: string }) {
-  const [text, setText] = useState("");
+export function OtherAnswer({ c, onSend, disabled, testID, value, onChange, label = "发送" }: { label?: string; c: Colors; onSend: (text: string) => void; disabled?: boolean; testID: string; value?: string; onChange?: (text: string) => void }) {
+  const [own, setOwn] = useState("");
+  // With `onChange` the owner keeps the words (and clears them once they are saved).
+  const text = onChange ? value ?? "" : own;
+  const setText = onChange ?? setOwn;
   const send = () => {
     const t = text.trim();
     if (!t || disabled) return;
-    setText("");
+    if (!onChange) setText("");
     onSend(t);
   };
   return (
@@ -109,7 +112,7 @@ export function OtherAnswer({ c, onSend, disabled, testID }: { c: Colors; onSend
         returnKeyType="send"
         style={{ flex: 1, minWidth: 0, color: c.foreground, borderColor: c.border, borderWidth: 1, backgroundColor: c.surface1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14 }}
       />
-      <ChoiceButton testID={`${testID}-send`} text="发送" primary={false} c={c} disabled={disabled || !text.trim()} dim={!text.trim()} onPress={send} />
+      <ChoiceButton testID={`${testID}-send`} text={label} primary={false} c={c} disabled={disabled || !text.trim()} dim={!text.trim()} onPress={send} />
     </View>
   );
 }
@@ -134,13 +137,22 @@ export function DismissAsk({ c, onClose, disabled, testID }: { c: Colors; onClos
   );
 }
 
+/** What a question says, the same on the progress panel and in the chat. `named`: the choices do not show which one is recommended, so the words do. */
+export function AskText({ ask, c, named }: { ask: { line: string; body?: string; advice?: string; recommend?: string }; c: Colors; named?: boolean }) {
+  const name = named && ask.recommend && (ask.advice !== undefined || !ask.line.includes(ask.recommend)) ? `${ask.recommend}。` : "";
+  return <>
+    {ask.body ?? ask.line ? <Words style={{ color: c.foregroundMuted, fontSize: 13, lineHeight: 19 }}>{ask.body ?? ask.line}</Words> : null}
+    {name || ask.advice ? <Words style={{ color: c.foreground, fontSize: 13, lineHeight: 19 }}><Words style={{ fontWeight: "700" }}>{name ? "建议：" : "推荐理由："}</Words>{name}{ask.advice}</Words> : null}
+  </>;
+}
+
 /** A question for him as a card: a warm wash, rounded, the question first and large, the choices under it. */
-export function QuestionCard({ c, title, line, children, size = 15, footer }: { c: Colors; title: string; line?: string; children: ReactNode; size?: number; footer?: ReactNode }) {
+export function QuestionCard({ c, title, ask, children, size = 15, footer }: { c: Colors; title: string; ask: Parameters<typeof AskText>[0]["ask"]; children: ReactNode; size?: number; footer?: ReactNode }) {
   return (
     <View style={{ backgroundColor: tint(c.statusWarning, "1f", c.surface1), borderColor: tint(c.statusWarning, "66", c.border), borderWidth: 1, borderRadius: 12, padding: 14, gap: 10, marginBottom: 10 }}>
       <Words style={{ color: c.statusWarning, fontSize: 11, fontWeight: "700", letterSpacing: 1 }}>要你定</Words>
       <Words style={{ color: c.foreground, fontSize: size, lineHeight: size + 6, fontWeight: "700" }}>{title}</Words>
-      {line ? <Words style={{ color: c.foregroundMuted, fontSize: 13, lineHeight: 19 }}>{line}</Words> : null}
+      <AskText ask={ask} c={c} />
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>{children}</View>
       {footer}
     </View>

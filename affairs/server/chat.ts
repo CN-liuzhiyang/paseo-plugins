@@ -35,6 +35,9 @@ export interface OpenAsk {
   title: string;
   line: string;
   options: string[];
+  body?: string;
+  advice?: string;
+  recommend?: string;
 }
 export interface View {
   rows: Row[];
@@ -523,7 +526,7 @@ export function createChats(deps: ChatDeps) {
       for (const a of view.asks) {
         if (d.asks.has(a.id)) continue;
         d.asks.add(a.id);
-        await put(chatId, askId(a.id), ASK_KIND, ASK_VERSION, { affair: id, id: a.id, title: a.title, line: a.line, options: a.options });
+        await put(chatId, askId(a.id), ASK_KIND, ASK_VERSION, { affair: id, id: a.id, title: a.title, line: a.line, options: a.options, ...(a.body === undefined ? {} : { body: a.body, advice: a.advice }), ...(a.recommend ? { recommend: a.recommend } : {}) });
       }
       // A question that is no longer open and has no answer to show (taken back): its card says so.
       for (const qid of [...d.asks]) {
@@ -615,8 +618,11 @@ export function createChats(deps: ChatDeps) {
     const s = deps.state(id);
     if (!isOpen(s) || s.held || s.system || !s.chatId) return;
     const driving = modeOf(s, ctx.policy) === "drive";
-    const latestReady = s.lines.findLast((l: any) => l.kind === "drive.ready" && (driving || l.reason === "flow-answer"));
-    const ready = latestReady && !s.lines.some((t: any) => t.kind === "drive.told" && t.key === `ready:${latestReady.seq}`) ? latestReady : null;
+    const told = new Set(s.lines.filter((l: any) => l.kind === "drive.told").map((l: any) => l.key));
+    const latestReady = s.lines.findLast((l: any) => l.kind === "drive.ready" && l.reason !== "decisions" && (driving || l.reason === "flow-answer"));
+    // Keep the original single-card path separate. Each submitted group owns a durable delivery key.
+    const batch = driving && s.lines.find((l: any) => l.kind === "drive.ready" && l.reason === "decisions" && !told.has("ready:" + l.seq));
+    const ready = latestReady && !told.has("ready:" + latestReady.seq) ? latestReady : batch;
     if (!driving && !ready) return;
     const waiting = s.asks.some((q: any) => q.state === "open");
     const day = localParts(ctx.now(), ctx.policy.tz).date;

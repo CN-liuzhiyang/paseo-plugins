@@ -4,11 +4,12 @@ import { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import type { PanelData } from "../shared/panel";
 import { tint } from "../shared/look";
-import { answerRpc, dismissRpc, panelRpc, resumeFlowRpc } from "../shared/rpc";
+import { answerRpc, dismissRpc, panelRpc, resumeFlowRpc, togetherRpc } from "../shared/rpc";
+import { Asks } from "./asks";
 import { Pieces, openExternal } from "./card";
 import { FlowBox } from "./flow";
 import { Materials, What, useFiles } from "./files";
-import { ChoiceButton, DismissAsk, Dot, Heading, OtherAnswer, QuestionCard, Rule, Section, StateBadge } from "./look";
+import { Dot, Heading, Rule, Section, StateBadge } from "./look";
 import { Sessions, SessionSummary } from "./sessions";
 import { Timeline } from "./timeline";
 import { Clip, Words } from "./text";
@@ -22,6 +23,7 @@ export function Panel({ theme, workspaceId, navigation }: PluginWorkspacePanelPr
   const load = useRpc(panelRpc);
   const answer = useRpc(answerRpc);
   const dismiss = useRpc(dismissRpc);
+  const together = useRpc(togetherRpc);
   const resumeFlow = useRpc(resumeFlowRpc);
   const [resuming, setResuming] = useState(false);
   const [flowReply, setFlowReply] = useState("");
@@ -61,7 +63,7 @@ export function Panel({ theme, workspaceId, navigation }: PluginWorkspacePanelPr
           </View>
         </View> : panel.spent ? <Words style={muted}>{panel.spent}</Words> : null}
       </View>
-      {panel.flow || flowReply || panel.asks.length ? <View style={{ paddingHorizontal: 16, paddingVertical: 12 }}>
+      {panel.flow || flowReply ? <View style={{ paddingHorizontal: 16, paddingVertical: 12 }}>
         {panel.flow ? <><Heading text="流程" c={c} /><FlowBox flow={panel.flow} c={c} workspaceId={workspaceId} navigation={navigation as Parameters<typeof FlowBox>[0]["navigation"]} busy={resuming} hideStale={Boolean(flowReply)} resume={() => {
           const action = panel.flow?.action;
           if (!action?.runId || !action.expect || resuming) return;
@@ -72,13 +74,8 @@ export function Panel({ theme, workspaceId, navigation }: PluginWorkspacePanelPr
           }).catch(() => setFlowReply("没连上，请过一会儿再试。")).finally(() => setResuming(false));
         }} /></> : null}
         {flowReply ? <Words style={muted}>{flowReply}</Words> : null}
-        {panel.asks.map((a) => {
-          const send = (text: string, button = false) => void answer({ affairId: panel.id, askId: a.id, text, button }).then((r) => { if (!r.ok) setFlowReply(r.text); return load({ workspaceId }).then((r) => setPanel(r.panel)); });
-          return <QuestionCard key={a.id} c={c} title={a.title} line={a.line} footer={<><OtherAnswer c={c} testID={`panel-ask-other-${a.id}`} onSend={send} /><DismissAsk c={c} testID={`panel-ask-dismiss-${a.id}`} onClose={() => void dismiss({ affairId: panel.id, askId: a.id }).then((r) => { if (!r.ok) setFlowReply(r.text); return load({ workspaceId }).then((r) => setPanel(r.panel)); })} /></>}>
-            {a.options.map((o, i) => <ChoiceButton key={o} testID={`panel-ask-${o}`} text={o} primary={i === 0} c={c} onPress={() => send(o, true)} />)}
-          </QuestionCard>;
-        })}
       </View> : null}
+      <Asks key={`${panel.id}-asks`} asks={panel.asks} c={c} answer={(askId, text, button) => answer({ affairId: panel.id, askId, text, button })} together={(choices) => together({ affairId: panel.id, choices })} dismiss={(askId) => dismiss({ affairId: panel.id, askId })} reload={() => load({ workspaceId }).then((r) => setPanel(r.panel))} />
 
       <Section key={`${panel.id}-sources`} {...section} name="sources" title="来源" count={sourceCount || undefined} defaultOpen={sourceCount > 0} disabled={!sourceCount} summary={sourceCount ? <>
         {panel.sources.items.slice(0, 3).map((s, i) => <View key={i} style={{ backgroundColor: s.tone === "bad" ? tint(c.statusDanger, "1f", c.surface2) : c.surface1, borderRadius: 5, paddingHorizontal: 6, paddingVertical: 2, maxWidth: "100%" }}><Words numberOfLines={1} style={{ ...muted, fontSize: 11, color: s.tone === "bad" ? c.statusDanger : c.foregroundMuted }}>{[s.label, s.status].filter(Boolean).join(" ")}</Words></View>)}
