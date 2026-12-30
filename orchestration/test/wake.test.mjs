@@ -19,7 +19,7 @@ import { flow } from "../runtime/flow.mjs";
 import { checkEvents, readEvents } from "../runtime/events.mjs";
 import { claimFile } from "../runtime/claim.mjs";
 import { parseConfig } from "../runtime/config.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { paseoExecutor } from "../runtime/executor.mjs";
 import { parseRunArgs, parseResumeArgs, runWakeLost, UsageError } from "../runtime/orch.mjs";
 import { duration, ledgerFile, readLedger, stewardTarget, unseenCount, wakeText, WAKE_TIMEOUT_MS } from "../runtime/wake.mjs";
@@ -41,7 +41,7 @@ const FLOW_MJS = pathToFileURL(path.join(HERE, "..", "runtime", "flow.mjs")).hre
 
 let roster;
 before(async () => {
-  roster = await loadRoster([ROLES_DIR]);
+  roster = await fixtureRoster();
 });
 
 const logs = () => tempDir("orch-wake-logs-");

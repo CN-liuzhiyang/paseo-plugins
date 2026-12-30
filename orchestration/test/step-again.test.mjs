@@ -8,13 +8,13 @@ import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { runFlow } from "../runtime/run.mjs";
 import { flow, define, text } from "../runtime/flow.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { fakeExecutor } from "./fake-executor.mjs";
 import { tempDir } from "./temp.mjs";
 
 let roster;
 before(async () => {
-  roster = await loadRoster([ROLES_DIR]);
+  roster = await fixtureRoster();
 });
 
 const plan = define({ name: "plan", effects: "none", timeout: "5m", returns: { body: text("the plan") }, prompt: () => "plan" });

@@ -8,7 +8,7 @@ import { paseoExecutor } from "../runtime/executor.mjs";
 import { runStatus } from "../runtime/status.mjs";
 import { flow, define, text } from "../runtime/flow.mjs";
 import { readEvents, checkEvents } from "../runtime/events.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { fakeExecutor } from "./fake-executor.mjs";
 import { tempDir } from "./temp.mjs";
 
@@ -29,7 +29,7 @@ async function measure(snapshots, { rounds = false, timeout = false } = {}) {
     const first = await $.ask(step, {}, { role: "fast", ...(rounds ? { check: (v) => v.answer === "first" ? [{ at: "/answer", say: "fix" }] : [] } : {}) });
     if (!rounds) await $.again(first, "continue");
   } });
-  const result = await runFlow(target, { roster: await loadRoster([ROLES_DIR]), logDir: await tempDir("orch-cost-"), cwd: "C:/work", caller: null, agentProbeDelays: [], executor, ...(timeout ? { timeout: "1s" } : {}) });
+  const result = await runFlow(target, { roster: await fixtureRoster(), logDir: await tempDir("orch-cost-"), cwd: "C:/work", caller: null, agentProbeDelays: [], executor, ...(timeout ? { timeout: "1s" } : {}) });
   const events = readEvents(result.events);
   assert.deepEqual(checkEvents(events, { strict: true, complete: true }), []);
   return { result, events };

@@ -16,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runFlow } from "../runtime/run.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { readEvents, checkEvents } from "../runtime/events.mjs";
 import { fakeExecutor, committeeAnswers } from "./fake-executor.mjs";
 
@@ -33,7 +33,7 @@ const executor = fakeExecutor({
 });
 const result = await runFlow(path.join(ROOT, "flows", "committee.mjs"), {
   input: { question: "Why does the build cache miss on every CI run?", committee: "cheap", rounds: 4, assessor: "worker" },
-  roster: await loadRoster([ROLES_DIR]),
+  roster: await fixtureRoster(),
   executor,
   logDir,
   cwd: "D:/work/project",

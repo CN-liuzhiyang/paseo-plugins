@@ -22,7 +22,7 @@ import { flow } from "../runtime/flow.mjs";
 import { readEvents, checkEvents } from "../runtime/events.mjs";
 import { readRunState } from "../runtime/state.mjs";
 import { staleAfterMs, STALE_BASE_MS, LIVE_WITHIN_MS } from "../runtime/liveness.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { fakeExecutor } from "./fake-executor.mjs";
 import { tempDir } from "./temp.mjs";
 
@@ -31,7 +31,7 @@ const HOUR = 60 * MIN;
 let roster;
 
 before(async () => {
-  roster = await loadRoster([ROLES_DIR]);
+  roster = await fixtureRoster();
 });
 
 /** Let pending promises and real I/O callbacks run; mocked timers do not advance on their own. */

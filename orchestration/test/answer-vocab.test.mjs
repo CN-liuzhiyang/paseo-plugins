@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { runFlow } from "../runtime/run.mjs";
 import { flow, define, text } from "../runtime/flow.mjs";
 import { readEvents } from "../runtime/events.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { PaseoCliError } from "../runtime/paseo-cli.mjs";
 import { fixErrors, planFix, readsFully, stripUndeclared } from "../runtime/answer.mjs";
 import { fakeExecutor } from "./fake-executor.mjs";
@@ -18,7 +18,7 @@ import { tempDir } from "./temp.mjs";
 
 let roster;
 before(async () => {
-  roster = await loadRoster([ROLES_DIR]);
+  roster = await fixtureRoster();
 });
 
 /** What `paseo send --output-schema` does with a reply that does not fit. */

@@ -7,7 +7,7 @@
 import process from "node:process";
 import advisor from "./flows/advisor.mjs";
 import { runFlow, RunRefused } from "../runtime/run.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { fakeExecutor } from "./fake-executor.mjs";
 
 const [runId, logDir, delay = "400"] = process.argv.slice(2);
@@ -18,7 +18,7 @@ const executor = fakeExecutor({
 
 try {
   const result = await runFlow(advisor, {
-    roster: await loadRoster([ROLES_DIR]),
+    roster: await fixtureRoster(),
     executor,
     logDir,
     runId,

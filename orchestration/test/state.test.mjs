@@ -13,7 +13,7 @@ import advisor from "./flows/advisor.mjs";
 import { runFlow } from "../runtime/run.mjs";
 import { claimFile, claimRun, LIVE_WITHIN_MS } from "../runtime/claim.mjs";
 import { eventsFile } from "../runtime/events.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { classify, readRunState, RUN_STATES, START_GRACE_MS } from "../runtime/state.mjs";
 import { fakeExecutor } from "./fake-executor.mjs";
 import { tempDir } from "./temp.mjs";
@@ -152,7 +152,7 @@ test("files: a run that really ran, read afterwards and while its claim is held"
   const dir = await tmp();
   const executor = fakeExecutor({ answer: () => ({ verdict: "v", reasoning: "r", recommendation: "do", whatWouldChangeMyMind: "w", confidence: "high" }), delayMs: 150 });
   const running = runFlow(advisor, {
-    roster: await loadRoster([ROLES_DIR]),
+    roster: await fixtureRoster(),
     executor,
     logDir: dir,
     runId: "real",

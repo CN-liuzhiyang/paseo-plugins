@@ -12,7 +12,7 @@ import path from "node:path";
 import { runFlow } from "../runtime/run.mjs";
 import { flow, define, text } from "../runtime/flow.mjs";
 import { readEvents, checkEvents } from "../runtime/events.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { FENCES } from "../runtime/fences.mjs";
 import { PaseoCliError } from "../runtime/paseo-cli.mjs";
 import againSmoke from "./flows/again-smoke.mjs";
@@ -21,7 +21,7 @@ import { fakeExecutor } from "./fake-executor.mjs";
 let roster;
 let logDir;
 before(async () => {
-  roster = await loadRoster([ROLES_DIR]);
+  roster = await fixtureRoster();
   logDir = await mkdtemp(path.join(os.tmpdir(), "orch-again-"));
 });
 after(() => rm(logDir, { recursive: true, force: true }));

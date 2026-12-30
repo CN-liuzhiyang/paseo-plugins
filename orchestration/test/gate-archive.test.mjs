@@ -9,13 +9,13 @@ import assert from "node:assert/strict";
 import { flow } from "../runtime/flow.mjs";
 import { runFlow } from "../runtime/run.mjs";
 import { readEvents, checkEvents } from "../runtime/events.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { fakeExecutor } from "./fake-executor.mjs";
 import { tempDir } from "./temp.mjs";
 
 let roster;
 before(async () => {
-  roster = await loadRoster([ROLES_DIR]);
+  roster = await fixtureRoster();
 });
 
 const carding = flow({ name: "carder", description: "d", phases: [], inputs: {}, grants: ["gate:deny"], run: async (_, $) => ({ outcome: (await $.gate({ title: "approve it?", content: "x\n", timeout: "1m" })).outcome }) });

@@ -11,13 +11,13 @@ import { runFlow } from "../runtime/run.mjs";
 import { flow, define, text } from "../runtime/flow.mjs";
 import { readEvents, checkEvents } from "../runtime/events.mjs";
 import { paseoExecutor } from "../runtime/executor.mjs";
-import { loadRoster, ROLES_DIR } from "../runtime/roster.mjs";
+import { fixtureRoster } from "./fixture-roster.mjs";
 import { fakeExecutor } from "./fake-executor.mjs";
 import { tempDir } from "./temp.mjs";
 
 let roster;
 before(async () => {
-  roster = await loadRoster([ROLES_DIR]);
+  roster = await fixtureRoster();
 });
 
 const say = define({ name: "say", effects: "none", timeout: "1m", returns: { said: text() }, prompt: () => "Say hi." });
