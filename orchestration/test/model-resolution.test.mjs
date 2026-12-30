@@ -336,6 +336,7 @@ test("readers see complete remembered entries while a writer retries EPERM", { t
   void reader.catch(() => {});
   try {
     for (const provider of [NEW, OLD, NEW, OLD, NEW]) await storeModel(provider);
+    while (reads < 2) await Promise.race([reader, delay(1)]); // a busy machine can finish writing first; a failed reader ends the wait
   } finally {
     reading = false;
     rename.mock.restore();
