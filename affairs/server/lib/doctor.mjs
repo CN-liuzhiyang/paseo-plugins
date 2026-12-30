@@ -46,6 +46,7 @@ export async function doctor(ctx) {
   const problems = [...policyProblems(policy), ...ctx.models.problems()];
   if (problems.length === 0) add(true, "policy.json", "必填的都有，路径都在");
   for (const p of problems) add(false, `policy.json：${p.key}`, p.text);
+  for (const warning of ctx.models.warnings()) add(false, "模型清单", warning);
 
   const node = runs("node");
   add(Boolean(node), "node 在 PATH 上", node ?? "找不到 node：插件进程和看一眼的会话都要用它跑 affair 命令");

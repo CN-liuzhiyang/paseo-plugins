@@ -65,10 +65,12 @@ test("new: short names required, invalid names refused, ticket numbers preserved
 test("primary link chooses the default role, while explicit and legacy roles stay chosen", async () => {
   const w = world({ policy: { watchKinds: ["ticket", "task"], roleByKind: { ticket: "glance", task: "other" } } });
   w.ctx.policy.roles = { ...w.ctx.policy.roles, other: { ...w.ctx.policy.roles.glance, provider: "claude/claude-sonnet-5-5" } };
+  const patches: any[] = [];
+  w.ctx.patchSchedule = async (_id: string, config: any) => void patches.push(config);
   const made = await ops.create(w.ctx, { title: "默认档位", link: ["ticket:800005", "task:abc"], noWait: true });
   await ops.link(w.ctx, made.id, "rm", "ticket:800005");
   assert.equal(load(w.root, made.id).roleName, "other");
-  assert.ok(w.calls().some((a) => a[0] === "schedule" && a[1] === "update" && a.includes("claude/claude-sonnet-5-5")));
+  assert.deepEqual(patches, [{ provider: "claude", model: "claude-sonnet-5-5", thinkingOptionId: "high", modeId: "bypassPermissions" }], "a fixed model goes the same way as a tier");
   const explicit = await ops.create(w.ctx, { title: "指定档位", link: ["ticket:800006", "task:def"], role: "glance", noWait: true });
   await ops.link(w.ctx, explicit.id, "rm", "ticket:800006");
   assert.equal(load(w.root, explicit.id).roleName, "glance");

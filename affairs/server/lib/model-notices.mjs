@@ -4,9 +4,13 @@ import path from "node:path";
 import { modelKey } from "./models.mjs";
 
 const HOUR = 3_600_000;
+// Shorter than the hourly check, so a check that comes a moment early still retries.
+const RETRY_AFTER = 50 * 60_000;
+// Roles without a name he knows are left out of the message.
 const ROLE_LABELS = new Map([
   ["worker", "执行角色"], ["planner", "规划角色"], ["reviewer", "审查角色"],
   ["reviewer-alt", "交叉审查角色"], ["fast", "快速角色"], ["glance", "看一眼角色"], ["steward", "流程负责人"],
+  ["chat", "事项对话"], ["driver", "推进事项的对话"],
 ]);
 const titleCase = (word) => word[0].toUpperCase() + word.slice(1);
 
@@ -19,7 +23,7 @@ function modelName(provider) {
 }
 
 function linesFor(row, before) {
-  const names = [...new Set(row.names.map((name) => ROLE_LABELS.get(name) ?? name))];
+  const names = [...new Set(row.names.map((name) => name.endsWith(" 对话") ? "事项对话" : ROLE_LABELS.get(name)).filter(Boolean))];
   const roles = names.length ? `（${names.join("、")}）` : "";
   const lines = [];
   if (row.provider !== before.provider) lines.push(`${modelName(before.provider)} → ${modelName(row.provider)}${roles}`);
@@ -29,16 +33,25 @@ function linesFor(row, before) {
   return lines;
 }
 
-function load(file) {
-  let saved;
+function load(file, { now, log }) {
+  const fresh = { version: 1, seen: {}, pending: null };
+  let text;
   try {
-    saved = JSON.parse(readFileSync(file, "utf8"));
+    text = readFileSync(file, "utf8");
   } catch (error) {
-    if (error.code === "ENOENT") return { version: 1, seen: {}, pending: null };
+    if (error.code === "ENOENT") return fresh;
     throw error;
   }
-  if (saved?.version !== 1 || !saved.seen || !Object.hasOwn(saved, "pending")) throw new Error("读不懂模型换代通知的记录");
-  return saved;
+  try {
+    const saved = JSON.parse(text);
+    if (saved?.version === 1 && saved.seen && Object.hasOwn(saved, "pending")) return saved;
+  } catch {
+    // not JSON: handled as unreadable below
+  }
+  const kept = `${file}.bad-${now}`;
+  renameSync(file, kept);
+  log(`模型换代通知的记录读不懂，已改名为 ${path.basename(kept)}，从现在的模型重新记起`);
+  return fresh;
 }
 
 function save(file, state) {
@@ -52,8 +65,8 @@ function save(file, state) {
   }
 }
 
-function advance(file, rows, { now, deliver, to, quiet }) {
-  const state = load(file);
+function advance(file, rows, { now, deliver, to, quiet, log }) {
+  const state = load(file, { now, log });
   const changes = {};
   const lines = new Set();
   let changed = false;
@@ -75,7 +88,7 @@ function advance(file, rows, { now, deliver, to, quiet }) {
   }
   if (changed) save(file, state);
   if (!deliver || !to || quiet()) return;
-  if (state.pending && now - state.pending.triedAt < HOUR) return;
+  if (state.pending && now - state.pending.triedAt < RETRY_AFTER) return;
   if (!state.pending && !lines.size) return;
   // Keep the exact delivery key across failures, even if another model changes before the retry.
   state.pending ??= { key: `affair-models:${randomUUID()}`, text: [...lines].join("\n"), changes, triedAt: now };
@@ -105,7 +118,7 @@ export function followModels(ctx, { deliver, quiet, log, refreshed = undefined }
       if (stopped) return;
       for (const warning of ctx.models.warnings()) log(`模型清单：${warning}`);
       try {
-        await advance(file, ctx.models.snapshot(), { now: ctx.now(), deliver, to: ctx.policy.push.to, quiet });
+        await advance(file, ctx.models.snapshot(), { now: ctx.now(), deliver, to: ctx.policy.push.to, quiet, log });
       } catch (error) {
         log(`模型换代提醒没发成：${error.message}`);
       }

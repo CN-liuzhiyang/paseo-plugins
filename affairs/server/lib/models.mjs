@@ -99,6 +99,11 @@ export function modelClient({ policy, bin, paseoHome, query = queryModels }) {
     return `暂时用不了 ${tier}。请检查 policy.json 的档位和推理档位，或运行 affair doctor。${failure ?? rows.get(key)?.error ?? ""}`;
   }
 
+  /** The model of a tier: from the last list that could be read, else the one the orchestration remembers. */
+  function known(key) {
+    return [last.get(key), remembered(orchLogDir(policy), key)].find(isFull);
+  }
+
   async function pick(role) {
     if (!isTier(role.provider)) return role;
     const request = { tier: role.provider, thinking: role.thinking ?? null };
@@ -107,16 +112,15 @@ export function modelClient({ policy, bin, paseoHome, query = queryModels }) {
       await pending;
       if (!rows.has(key)) await refresh(request);
     }
-    const provider = last.get(key);
-    if (isFull(provider)) return { ...role, provider };
-    const prior = remembered(orchLogDir(policy), key);
-    if (isFull(prior)) return { ...role, provider: prior };
+    const provider = known(key);
+    if (provider) return { ...role, provider };
     throw new Error(why(key, request.tier));
   }
 
+  /** Tiers that have no model at all. One that goes on with an older model is in warnings. No error text: a changed text is a new card. */
   function problems() {
-    return [...requested].filter(([key]) => failure || !isFull(rows.get(key)?.provider))
-      .map(([key, { tier, names }]) => ({ key: "roles", text: `${names.join("、")} 的模型档位有问题。${why(key, tier)}` }));
+    return [...requested].filter(([key]) => !known(key))
+      .map(([, { tier, names }]) => ({ key: "roles", text: `${names.join("、")} 的模型档位 ${tier} 暂时用不了。请检查 policy.json 的档位和推理档位，或运行 affair doctor。` }));
   }
 
   return {
@@ -124,6 +128,6 @@ export function modelClient({ policy, bin, paseoHome, query = queryModels }) {
     background: () => { inBackground = true; },
     pick, refresh, problems,
     snapshot: () => failure ? [] : [...rows.values()],
-    warnings: () => failure ? [failure] : warnings,
+    warnings: () => failure ? [failure] : [...warnings, ...[...rows.values()].filter((row) => row.error).map((row) => `${row.tier}：${row.error}`)],
   };
 }

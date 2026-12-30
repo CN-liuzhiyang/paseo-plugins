@@ -20,7 +20,6 @@ import { modeOf } from "./lib/mode.mjs";
 import { budgetQuestion } from "./lib/drive.mjs";
 import { dispatchCosts } from "./lib/dispatch.mjs";
 import { followModels } from "./lib/model-notices.mjs";
-import { isTier } from "./lib/models.mjs";
 
 // The plugin's one loop: when an affair's log changes (or every minute, or at start) look at that affair and make the
 // world agree with it -- its chat exists, the sidebar title is right, the chat shows what the log
@@ -234,8 +233,8 @@ export function createEngine(deps: EngineDeps) {
     refreshed: async () => {
       await checkPolicy(ctx.models.problems());
       for (const id of listIds(ctx.root)) {
-        const s = state(id);
-        if (isOpen(s) && s.scheduleId && isTier(schedule.roleOf(ctx.policy, s.roleName || undefined).provider)) await ops.syncPlan(ctx, id);
+        if (stopped) return;
+        await ops.refreshPlanModel(ctx, id).catch((error: unknown) => log(`${id}: the plan's model was not checked: ${(error as Error).message}`));
       }
     },
   });

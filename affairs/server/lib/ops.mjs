@@ -351,8 +351,11 @@ export async function link(ctx, ref, action, value) {
   if (duplicate) return fail(`关联已经挂在 ${duplicate.id}「${duplicate.title}」。`);
   const links = action === "rm" ? r.s.links.filter((l) => l !== link) : [...new Set([...r.s.links, link])];
   const role = r.s.roleExplicit === false ? ctx.policy.roleByKind?.[primaryLink({ links })?.split(":")[0]] || "" : r.s.roleName;
-  if (role !== r.s.roleName && r.s.scheduleId) await schedule.changeRole(ctx, r.s.scheduleId, role || undefined);
   write(ctx, r.s.id, [{ kind: "link", action, link, role }]);
+  if (role !== r.s.roleName && r.s.scheduleId) {
+    const { problem } = await followModel(ctx, r.s.id, { force: true });
+    if (problem) return { ok: true, text: `关联已更新。看一眼的模型这次没换成，先用原来的，之后会再换（${problem}）。` };
+  }
   return { ok: true, text: "关联已更新。" };
 }
 
@@ -504,11 +507,7 @@ async function ringNow(ctx, s, why, { force = false } = {}) {
   }
   if (s.running && now - Date.parse(s.runningSince) < STALE_RUN_MS) return { ok: true, queued: true, text: "" };
   if (!s.scheduleId) return { ok: false, text: "" };
-  try {
-    await schedule.syncModel(ctx, s);
-  } catch (error) {
-    return { ok: false, text: error.message };
-  }
+  await followModel(ctx, s.id);
   // The limits were checked here, for this look; the look's own start does not count it twice.
   write(ctx, s.id, [{ kind: "cleared", why, force }]);
   // A look asked for as the last one ends can meet Paseo still counting the last one as running (its delivery comes first):
@@ -1492,12 +1491,41 @@ export function undo(ctx, ref) {
   return { ok: true, text: say.undone(last.text) };
 }
 
+/** Why the plan's model could not be changed, since the last time it could. */
+function modelFailures(ctx, id) {
+  const lines = read(ctx.root, id);
+  const fixed = lines.findLastIndex((l) => l.kind === "schedule.fix" && l.changed?.includes("model"));
+  return lines.slice(fixed + 1).filter((l) => l.kind === "flag" && l.what === "model").map((l) => l.detail);
+}
+
+/**
+ * Brings the plan's model up to date. Never throws: a plan whose model cannot be changed goes on with the one it has. Each
+ * reason is noted once until it works again, and a change that failed is tried again at the next sync.
+ */
+async function followModel(ctx, id, { plan = undefined, force = false } = {}) {
+  try {
+    const changed = await schedule.syncModel(ctx, state(ctx, id), { plan, force: force || modelFailures(ctx, id).length > 0 });
+    if (changed !== null && modelFailures(ctx, id).length) write(ctx, id, [{ kind: "schedule.fix", changed: ["model"] }]);
+    return { changed: Boolean(changed), problem: "" };
+  } catch (error) {
+    if (!modelFailures(ctx, id).includes(error.message)) write(ctx, id, [{ kind: "flag", what: "model", detail: error.message }]);
+    return { changed: false, problem: error.message };
+  }
+}
+
+/** The hourly check: the model only, never the times or a pause. Throws when the plan cannot be read. */
+export async function refreshPlanModel(ctx, id) {
+  const s = state(ctx, id);
+  if (!isOpen(s) || !s.scheduleId || !schedule.followsTier(ctx.policy, s)) return;
+  await followModel(ctx, id, { plan: await schedule.inspect(ctx.run, s.scheduleId) });
+}
+
 /** Makes the plan agree with the log; a failure is written down and tried again at the next start or command. */
 /** @returns {Promise<{ changed: string[], problem: string }>} */
 export async function syncPlan(ctx, id) {
   const s = state(ctx, id);
   try {
-    const result = await schedule.sync(ctx, s);
+    const result = await schedule.sync(ctx, s, async (plan) => (await followModel(ctx, id, { plan })).changed);
     const planChanges = result.changed.filter((change) => change !== "model");
     if (result.problem) write(ctx, id, [{ kind: "flag", what: "schedule", detail: result.problem }]);
     else if (planChanges.length) write(ctx, id, [{ kind: "schedule.fix", changed: planChanges }]);
@@ -2084,6 +2112,7 @@ export async function resumeAll(ctx) {
 export async function setupCard(ctx, problems) {
   const id = "D0";
   const text = problems.map((p) => `${p.key}：${p.text}`).join("；");
+  const line = text.slice(0, 400);
   const known = existsSync(path.join(ctx.root, id));
   if (problems.length === 0) {
     if (!known) return;
@@ -2098,13 +2127,14 @@ export async function setupCard(ctx, problems) {
     const workspaceId = await workspace.createWorkspace(ctx.run, { projectId, workdir: path.join(ctx.root, id), title: "事项还没配好" });
     write(ctx, id, [{ kind: "workspace", workspaceId, projectId, title: "事项还没配好" }]);
   }
-  let s = state(ctx, id);
+  const s = state(ctx, id);
+  // With tiers this runs every hour, so what he has answered is not asked again; without, only at start, which says it again.
+  const said = ctx.models.enabled ? ["open", "answered", "dismissed"] : ["open"];
+  if (s.asks.some((a) => said.includes(a.state) && a.line === line)) return;
   if (!isOpen(s)) write(ctx, id, [{ kind: "status", status: "watching", evidence: "" }]);
-  s = state(ctx, id);
-  if (s.asks.some((a) => a.state === "open" && a.line === text.slice(0, 400))) return;
   write(ctx, id, [
     { kind: "flag", what: "config", detail: text },
-    { kind: "asked", id: `${id}-${s.asks.length + 1}`, for: "config", title: `事项还没配好，有 ${problems.length} 处要补`, line: text.slice(0, 400), options: ["我知道了"] },
+    { kind: "asked", id: `${id}-${s.asks.length + 1}`, for: "config", title: `事项还没配好，有 ${problems.length} 处要补`, line, options: ["我知道了"] },
   ]);
 }
 
