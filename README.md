@@ -17,6 +17,12 @@ Install a plugin straight from this repository:
 paseo plugin add CN-liuzhiyang/paseo-plugins:feishu
 ```
 
+Run one package's whole test suite in parallel (PowerShell 7):
+
+```bash
+pwsh -NoProfile -File scripts/run-tests.ps1 -Dir affairs
+```
+
 ## Reuse Paseo, then add
 
 A plugin adds only what Paseo does not already do. Timing, automation and orchestration use what
